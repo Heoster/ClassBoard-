@@ -13,7 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.12.0'
+      # Node 22.12 ships an older Corepack keyring. Use a pinned release with
+      # current signing keys so it can verify the packageManager in package.json.
+      - run: npm install --global corepack@0.34.6
       - run: corepack enable
+      - run: corepack pnpm --version
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm typecheck
       - run: corepack pnpm test

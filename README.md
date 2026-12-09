@@ -17,6 +17,7 @@ The public product page is at `/`; `/developer` describes Heoster and links to p
 Requires Node.js **22.12 or newer** and Corepack. The package manager is pinned in `package.json`.
 
 ```bash
+npm install --global corepack@0.34.6  # update the bundled Corepack signing keys
 corepack enable
 corepack pnpm install --frozen-lockfile
 corepack pnpm dev
