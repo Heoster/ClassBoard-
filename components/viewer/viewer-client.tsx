@@ -8,13 +8,15 @@ import {
   MagnifyingGlassPlus, Octagon, Palette, Parallelogram, PencilSimple, PenNib, Pentagon, Play, Plus, Presentation, Scissors, Shapes,
   Sliders, Square, Star, Stop, TextT, Trash, Triangle, X,
 } from "@phosphor-icons/react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { importDocument } from "../../lib/importers";
 import { pdfExporter } from "../../lib/export/pdf-exporter";
 import { bounds, normalizePoint } from "../../lib/annotations/geometry";
 import { isStrokeTap } from "../../lib/annotations/strokes";
 import { DEFAULT_BOARD_BACKGROUND, DEFAULT_BOARD_TOOL, DEFAULT_PEN_COLOR } from "../../lib/viewer/defaults";
 import { startTouchZoom, updateTouchZoom, type TouchZoomGesture } from "../../lib/viewer/touch-zoom";
+import { SnapshotWriter } from "../../lib/cloud/snapshot-writer";
+import { isInstalledApp, shouldCheckLegacyInstalledEntry } from "../../lib/device/app-entry";
 import { BrushShape } from "../shapes/brush-shape";
 import { PenOptions } from "./pen-options";
 import { BrandMark, DevelopmentBadge } from "../app/brand";
@@ -318,10 +320,15 @@ export function ViewerClient() {
   const renderTask = useRef<{ cancel: () => void; promise: Promise<void> } | null>(null);
   const renderQueue = useRef(Promise.resolve());
   const searchParams = useSearchParams();
+  const router = useRouter();
 
   const [source, setSource] = useState<ArrayBuffer | null>(null);
   const [pdf, setPdf] = useState<any>();
   const [documentId, setDocumentId] = useState<string>();
+  const [cloudDirty, setCloudDirty] = useState(false);
+  const [cloudFailed, setCloudFailed] = useState(false);
+  const activeCloudDoc = useRef<string | undefined>(undefined);
+  const cloudWriters = useRef(new Map<string, SnapshotWriter<Annotation[]>>());
   const [isLocalDocument, setIsLocalDocument] = useState(false);
   const [documentName, setDocumentName] = useState("Untitled presentation");
   const [page, setPage] = useState(1);
@@ -409,6 +416,31 @@ export function ViewerClient() {
   const [renamingDoc, setRenamingDoc] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [settingsTab, setSettingsTab] = useState<"canvas" | "tools" | "document" | "view">("canvas");
+
+  // Persist this device preference without requiring an account or storage access.
+  useEffect(() => {
+    try { setAutoHideDock(window.localStorage.getItem("classboard:auto-hide-toolbar") === "true"); } catch { /* storage may be blocked */ }
+  }, []);
+  const toggleAutoHideDock = () => {
+    const next = !autoHideDock;
+    setAutoHideDock(next);
+    try { window.localStorage.setItem("classboard:auto-hide-toolbar", String(next)); } catch { /* keep it for this session */ }
+  };
+
+  // Older installed versions opened /viewer directly. Resolve their signed-in
+  // entry to the dashboard, but never interrupt an explicit/local document.
+  useEffect(() => {
+    if (!shouldCheckLegacyInstalledEntry(isInstalledApp(), searchParams.toString())) return;
+    const initialVersion = documentLoadVersion.current;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data: { user } } = await getSupabaseBrowserClient().auth.getUser();
+        if (user && !cancelled && documentLoadVersion.current === initialVersion) router.replace("/dashboard");
+      } catch { /* keep the local viewer available when auth is offline */ }
+    })();
+    return () => { cancelled = true; };
+  }, [router, searchParams]);
 
   // ─── Mini context bar near selection (duplicate + color) ────────────────────
   const [miniColorOpen, setMiniColorOpen] = useState(false);
@@ -581,9 +613,12 @@ export function ViewerClient() {
       if (!user) throw new Error("Sign in to create a cloud presentation.");
       const { data: record, error } = await client.from("documents")
         .insert({ owner_id: user.id, filename: "New 16:9 Presentation", document_type: "pdf", storage_path: "blank" })
-        .select("id").single();
+        .select("id,annotations_revision").single();
       if (error || !record) throw error ?? new Error("Could not create the cloud presentation.");
       if (version !== documentLoadVersion.current) return;
+      activeCloudDoc.current = record.id;
+      cloudWriters.current.set(record.id, makeCloudWriter(record.id, record.annotations_revision));
+      setCloudDirty(false); setCloudFailed(false);
       setPdf(null); setSource(null); setDocumentId(record.id); setIsLocalDocument(false);
       setDocumentName("New 16:9 Presentation"); setPageOrder(defaultPages);
       setPage(1); setAnnotations([]); setHistory([]); setFuture([]); setSelectedId(undefined);
@@ -607,7 +642,7 @@ export function ViewerClient() {
     return true;
   };
 
-  const loadCloudDocument = async (record: { id: string; filename: string; storage_path: string }, version: number) => {
+  const loadCloudDocument = async (record: { id: string; filename: string; storage_path: string; annotations_revision: number }, version: number) => {
     const client = getSupabaseBrowserClient();
     setStatus("Loading from cloud…");
     setIsLoading(true);
@@ -621,6 +656,9 @@ export function ViewerClient() {
         .filter(a => (a.type as string) !== "__page_layout__")
         .map(a => ({ ...a, documentId: record.id }));
 
+      activeCloudDoc.current = record.id;
+      cloudWriters.current.set(record.id, makeCloudWriter(record.id, record.annotations_revision));
+      setCloudDirty(false); setCloudFailed(false);
       setDocumentId(record.id);
       setIsLocalDocument(false);
       setDocumentName(shortTitle(record.filename));
@@ -665,7 +703,7 @@ export function ViewerClient() {
       const client = getSupabaseBrowserClient();
       const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("Sign in to open a cloud document.");
-      const { data, error } = await client.from("documents").select("id,filename,storage_path").eq("id", requestedId).maybeSingle();
+      const { data, error } = await client.from("documents").select("id,filename,storage_path,annotations_revision").eq("id", requestedId).maybeSingle();
       if (error) throw error;
       if (!data) throw new Error("Cloud document not found.");
       if (!cancelled && version === documentLoadVersion.current) await loadCloudDocument(data, version);
@@ -676,11 +714,11 @@ export function ViewerClient() {
   }, [searchParams]);
 
   useEffect(() => {
-    if (!isLocalDocument) return;
+    if (!isLocalDocument && !cloudDirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [isLocalDocument]);
+  }, [isLocalDocument, cloudDirty]);
 
   // ─── Input arbitration ────────────────────────────────────────────────────
   // Every pointer is tracked by id, so a resting palm can never draw, drag, or
@@ -803,6 +841,13 @@ export function ViewerClient() {
         return;
       }
     }
+    // Only actual board interactions hide the toolbar. Controls are outside
+    // the stage, so tapping Tools or Settings does not immediately hide them.
+    if (autoHideDock && (e.pointerType !== "mouse" || e.button === 0)) {
+      setDockCollapsed(true);
+      setShapesPanelOpen(false);
+      setActiveDropdown(null);
+    }
     if (tool === "pan" || (e.pointerType === "mouse" && e.button === 1)) {
       panOwner.current = { id, type: e.pointerType, start: pt, origin: { ...panRef.current } };
       try { e.currentTarget.setPointerCapture(id); } catch {}
@@ -835,18 +880,6 @@ export function ViewerClient() {
       setActiveDropdown(null);
       setZoomMenuOpen(false);
       setMoreOpen(false);
-      if (autoHideDock) {
-        const isCreationTool =
-          drawingTypes.includes(tool as AnnotationType) ||
-          (tool as string).includes("eraser") ||
-          SHAPE_TOOLS.includes(tool as string) ||
-          (tool as string) === "text" ||
-          (tool as string) === "image" ||
-          (tool as string) === "line" ||
-          (tool as string) === "arrow" ||
-          (tool as string) === "graph";
-        if (isCreationTool) setDockCollapsed(true);
-      }
       const pagePt = pointFromStage(e);
       if (!pagePt) return;
       const owner: PointerOwner = { id: e.pointerId, type: e.pointerType };
@@ -953,18 +986,6 @@ export function ViewerClient() {
     setActiveDropdown(null);
     setZoomMenuOpen(false);
     setMoreOpen(false);
-    if (autoHideDock) {
-      const isCreationTool =
-        drawingTypes.includes(tool as AnnotationType) ||
-        (tool as string).includes("eraser") ||
-        SHAPE_TOOLS.includes(tool as string) ||
-        (tool as string) === "text" ||
-        (tool as string) === "image" ||
-        (tool as string) === "line" ||
-        (tool as string) === "arrow" ||
-        (tool as string) === "graph";
-      if (isCreationTool) setDockCollapsed(true);
-    }
     const pt = point(e);
     const owner: PointerOwner = { id: e.pointerId, type: e.pointerType };
     if (tool === "select") {
@@ -1198,32 +1219,66 @@ export function ViewerClient() {
     };
   }, []);
 
+  // Atomic, version-checked writes are installed by the snapshot migration.
+  // Never fall back to delete/insert: a failed request must not erase data.
+  const makeCloudWriter = (id: string, revision: number) => new SnapshotWriter<Annotation[]>(revision, async (snapshot, expectedRevision) => {
+    const client = getSupabaseBrowserClient();
+    const { data, error } = await client.rpc("save_annotation_snapshot", {
+      p_document_id: id,
+      p_expected_revision: expectedRevision,
+      p_annotations: snapshot.map(a => ({ id: a.id, page_number: a.pageNumber, annotation: a, updated_at: a.updatedAt })),
+    });
+    if (error) {
+      const reason = error.message?.includes("CLASSBOARD_CONFLICT")
+        ? "The document changed on another device. Export your work before reopening it."
+        : "Cloud save failed. Export your work before leaving; you can retry.";
+      throw new Error(reason);
+    }
+    if (!Number.isSafeInteger(data) || data < 0) throw new Error("Cloud save failed: invalid server revision. Export your work before leaving.");
+    return data as number;
+  });
+
+  const finishCloudSave = async (docId: string, writer: SnapshotWriter<Annotation[]>, job: { sequence: number; done: Promise<void> }) => {
+    try {
+      await job.done;
+      if (activeCloudDoc.current === docId && writer.isLatest(job.sequence)) {
+        setCloudDirty(false); setCloudFailed(false); setStatus("Saved to cloud");
+      }
+    } catch (error) {
+      if (activeCloudDoc.current === docId) { setCloudDirty(true); setCloudFailed(true); }
+      throw error;
+    }
+  };
+
   const saveCloud = async (next: Annotation[], customPageOrder?: ViewerPage[], targetDocId?: string) => {
     const activeDocId = targetDocId || documentId;
     if (!activeDocId) return;
-    let client;
-    try { client = getSupabaseBrowserClient(); } catch { return; }
+    const writer = cloudWriters.current.get(activeDocId);
+    if (!writer) {
+      setCloudDirty(true); setCloudFailed(true);
+      throw new Error("Cloud save failed: document revision is unavailable. Export your work before leaving.");
+    }
+    setCloudDirty(true);
     setStatus("Saving…");
     const pagesToSave = customPageOrder || pageOrder;
-    const rawUuid = activeDocId.replace(/-/g, "").padEnd(32, "0").slice(0, 32);
-    const layoutId = `${rawUuid.slice(0, 8)}-${rawUuid.slice(8, 12)}-${rawUuid.slice(12, 16)}-${rawUuid.slice(16, 20)}-${rawUuid.slice(20, 32)}`;
     const layoutAnnotation: Annotation = {
-      id: layoutId, documentId: activeDocId, pageNumber: 1,
+      id: activeDocId, documentId: activeDocId, pageNumber: 1,
       type: "__page_layout__" as AnnotationType,
       x: 0, y: 0, width: 0, height: 0, rotation: 0,
       style: { color: "none", opacity: 0, strokeWidth: 0 },
       content: JSON.stringify(pagesToSave),
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     };
-    const allToSave = [layoutAnnotation, ...next];
-    const { error: removeError } = await client.from("annotations").delete().eq("document_id", activeDocId);
-    if (removeError) throw removeError;
-    const { error } = await client.from("annotations").insert(
-      allToSave.map(a => ({ id: a.id, document_id: activeDocId, page_number: a.pageNumber, schema_version: 1, annotation: a, updated_at: a.updatedAt }))
-    );
-    if (error) throw error;
-    await client.from("documents").update({ updated_at: new Date().toISOString() }).eq("id", activeDocId);
-    setStatus("Saved to cloud");
+    await finishCloudSave(activeDocId, writer, writer.enqueue([layoutAnnotation, ...next]));
+  };
+
+  const retryCloudSave = async () => {
+    const id = activeCloudDoc.current;
+    const writer = id && cloudWriters.current.get(id);
+    if (!id || !writer) return;
+    setCloudFailed(false); setStatus("Retrying cloud save…");
+    try { await finishCloudSave(id, writer, await writer.retry()); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "Cloud save failed. Export your work before leaving."); }
   };
 
   const commit = (next: Annotation[]) => {
@@ -1296,6 +1351,8 @@ export function ViewerClient() {
       const imported = await importDocument(file);
       if (!(await loadPdf(imported.data, undefined, version))) return;
       // Local files never acquire a cloud document ID, so saveCloud is a no-op.
+      activeCloudDoc.current = undefined;
+      setCloudDirty(false); setCloudFailed(false);
       setDocumentId(undefined);
       setIsLocalDocument(true);
       setDocumentName(shortTitle(imported.name));
@@ -1310,8 +1367,10 @@ export function ViewerClient() {
   };
 
   const chooseLocal = (file: File) => {
-    if (isLocalDocument) {
-      showConfirm("Open another PDF? Your current local session will be lost unless you export it first.", () => {
+    if (isLocalDocument || cloudDirty) {
+      showConfirm(isLocalDocument
+        ? "Open another PDF? Your current local session will be lost unless you export it first."
+        : "Cloud changes are not saved yet. Export your work before opening another PDF, or those changes may be lost.", () => {
         setConfirmState(null);
         void openLocal(file);
       });
@@ -1598,8 +1657,6 @@ export function ViewerClient() {
     transformOwner.current = { id: e.pointerId, type: e.pointerType };
     setSelectedId(annotation.id);
     setPropertiesOpen(true);
-    // Selector dragging should also hide dock for more canvas space (like pen/eraser)
-    if (autoHideDock) setDockCollapsed(true);
     setTransforming({ handle, startPoint: point(e), initial: { x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height, rotation: annotation.rotation ?? 0, points: annotation.points ? [...annotation.points] : undefined } });
   };
 
@@ -1718,12 +1775,14 @@ export function ViewerClient() {
         <div className="viewer-title">
           <div className="viewer-title-heading"><strong title={documentName}>{documentName}</strong><DevelopmentBadge /></div>
           {isLocalDocument && <span className="viewer-local-label">Local only · Export before leaving</span>}
+          {cloudDirty && <span className="viewer-local-label" role="alert">Cloud changes not yet saved · Export before leaving</span>}
           {status && (
             <span className={`viewer-status ${isErrorStatus ? "is-error" : ""}`} role="status" aria-live="polite">{status}</span>
           )}
         </div>
 
         <div className="viewer-bar-actions">
+          {cloudFailed && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void retryCloudSave()}>Retry save</button>}
           <button type="button" className="btn-icon" title="Open a PDF locally" aria-label="Open a PDF locally" disabled={isLoading} onClick={() => pdfInputRef.current?.click()}>
             <FilePdf size={22} aria-hidden="true" />
           </button>
@@ -2675,7 +2734,7 @@ export function ViewerClient() {
 
                   <section className="sheet-section">
                     <h3>Toolbar</h3>
-                    <ToggleRow label="Hide tools while drawing" hint="Collapses the toolbar when you use pen or ink" on={autoHideDock} onToggle={() => setAutoHideDock(v => !v)} />
+                    <ToggleRow label="Auto-hide toolbar on board tap" hint="Hides tools when you use the board, including erase. Tap Tools to show them again." on={autoHideDock} onToggle={toggleAutoHideDock} />
                     <ToggleRow label="Show page list" hint="Thumbnails on the left edge" on={sidebarOpen} onToggle={() => setSidebarOpen(v => !v)} />
                   </section>
                 </>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BrandMark, DevelopmentBadge } from "../../components/app/brand";
-import { CaretLeft, DownloadSimple, DeviceMobile } from "@phosphor-icons/react/ssr";
+import { CaretLeft, DeviceMobile } from "@phosphor-icons/react/ssr";
 import { SignInPanel } from "../../components/auth/sign-in-panel";
 
 export default function SignInPage() {
@@ -24,15 +24,12 @@ export default function SignInPage() {
           <span className="icon-badge" aria-hidden="true"><DeviceMobile size={22} /></span>
           <div style={{ display: "grid" }}>
             <strong style={{ fontSize: "0.95rem" }}>Get the Android app</strong>
-            <span className="muted" style={{ fontSize: "0.85rem" }}>Install on your phone or tablet — no login required</span>
+            <span className="muted" style={{ fontSize: "0.85rem" }}>Use the board in your mobile browser — no login required</span>
           </div>
         </div>
         <Link href="/download" className="btn btn-secondary btn-block">
-          <DownloadSimple size={18} aria-hidden="true" /> Download APK
+          Use on Android
         </Link>
-        <a href="/CODEEX-STUDIO.apk" download="CODEEX-STUDIO.apk" className="btn btn-ghost btn-block" style={{ minHeight: "44px" }}>
-          Direct APK link
-        </a>
       </div>
     </main>
   );

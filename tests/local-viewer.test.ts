@@ -28,6 +28,19 @@ describe("local PDF viewing", () => {
     expect(response.headers.get("location")).toBe("https://example.com/dashboard");
   });
 
+  it("preserves refreshed session cookies on the signed-in entry redirect", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "test-key");
+    createServerClient.mockImplementation((_url, _key, options) => ({ auth: { getUser: async () => {
+      options.cookies.setAll([{ name: "sb-example-auth-token", value: "refreshed", options: { path: "/", httpOnly: true } }]);
+      return { data: { user: { id: "user" } } };
+    } } }));
+    const response = await middleware(new NextRequest("https://example.com/", { headers: { cookie: "sb-example-auth-token=session" } }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://example.com/dashboard");
+    expect(response.cookies.get("sb-example-auth-token")?.value).toBe("refreshed");
+  });
+
   it("allows the developer page without an account", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "test-key");
@@ -59,6 +72,35 @@ describe("local PDF viewing", () => {
     const response = await middleware(new NextRequest("https://example.com/viewer?doc=some-id"));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toContain("/sign-in");
+  });
+
+  it("fails closed for protected pages if Supabase is not configured", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "");
+    const response = await middleware(new NextRequest("https://example.com/viewer?doc=some-id"));
+    expect(response.status).toBe(307);
+    const location = new URL(response.headers.get("location")!);
+    expect(location.pathname).toBe("/sign-in");
+    expect(location.searchParams.get("next")).toBe("/viewer?doc=some-id");
+  });
+
+  it("preserves the requested document when redirecting to sign-in", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "test-key");
+    createServerClient.mockReturnValue({ auth: { getUser: async () => ({ data: { user: null } }) } });
+    const response = await middleware(new NextRequest("https://example.com/viewer?doc=123"));
+    expect(new URL(response.headers.get("location")!).searchParams.get("next")).toBe("/viewer?doc=123");
+  });
+
+  it("blocks unfinished QR session upload routes", async () => {
+    const response = await middleware(new NextRequest("https://example.com/upload/session"));
+    expect(response.status).toBe(404);
+  });
+
+  it("does not offer the unverified legacy Android package", async () => {
+    const response = await middleware(new NextRequest("https://example.com/CODEEX-STUDIO.apk"));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
   it("reads a PDF's bytes from the selected file", async () => {

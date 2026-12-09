@@ -7,7 +7,7 @@ import { House, Files, Presentation, UserCircle, type Icon } from "@phosphor-ico
 const items: { href: string; label: string; icon: Icon }[] = [
   { href: "/dashboard", label: "Home", icon: House },
   { href: "/documents", label: "Library", icon: Files },
-  { href: "/viewer", label: "Board", icon: Presentation },
+  { href: "/viewer?board=1", label: "Board", icon: Presentation },
   { href: "/settings", label: "Account", icon: UserCircle },
 ];
 
@@ -16,7 +16,8 @@ export function BottomNav() {
   return (
     <nav className="bottom-nav" aria-label="Primary">
       {items.map(item => {
-        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+        const route = item.href.split("?")[0];
+        const active = pathname === route || pathname.startsWith(`${route}/`);
         const Glyph = item.icon;
         return (
           <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}>

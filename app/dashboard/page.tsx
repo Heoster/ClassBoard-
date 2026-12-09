@@ -42,7 +42,7 @@ export default async function DashboardPage() {
         </div>
 
         <div className="quick-grid">
-          <Link className="action-tile" href="/viewer">
+          <Link className="action-tile" href="/viewer?board=1">
             <span className="icon-badge"><Presentation size={22} aria-hidden="true" /></span>
             <strong>Open the board</strong>
             <span>Annotate or present a lesson</span>
@@ -97,7 +97,7 @@ export default async function DashboardPage() {
             <p>Add a PDF to your library, or open a blank 16:9 board to start writing.</p>
             <div className="stack" style={{ gridAutoFlow: "column", gap: "0.5rem", marginTop: "0.5rem" }}>
               <Link className="btn btn-primary" href="/upload"><FilePdf size={18} aria-hidden="true" /> Add a PDF</Link>
-              <Link className="btn btn-secondary" href="/viewer">Blank board</Link>
+              <Link className="btn btn-secondary" href="/viewer?board=1">Blank board</Link>
             </div>
           </div>
         )}

@@ -2,6 +2,7 @@
 import { FormEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getSupabaseBrowserClient } from "../../lib/supabase/client";
+import { safeAuthRedirect } from "../../lib/auth-redirect";
 
 type AuthMode = "signIn" | "signUp";
 
@@ -31,7 +32,7 @@ export function SignInPanel() {
           return;
         }
         if (result.data.session) {
-          const next = searchParams.get("next") ?? "/dashboard";
+          const next = safeAuthRedirect(searchParams.get("next"));
           router.push(next);
           router.refresh();
         } else {
@@ -46,7 +47,7 @@ export function SignInPanel() {
           setMessage(result.error.message);
           return;
         }
-        const next = searchParams.get("next") ?? "/dashboard";
+        const next = safeAuthRedirect(searchParams.get("next"));
         router.push(next);
         router.refresh();
       }

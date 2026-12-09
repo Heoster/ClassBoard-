@@ -136,3 +136,8 @@ html.native-entry .product-page { display: none; }
 .product-page a:focus-visible { outline-color: #60a5fa; }
 .preview-color { background: #60a5fa; border-color: #dbeafe; }
 .preview-diagram span { color: #1d4f91; }
+
+/* A note for educators, in the same charcoal and blue palette. */
+.teacher-quote { margin: 0 0 24px; padding: 0 0 0 16px; border-left: 2px solid #60a5fa; }
+.teacher-quote span { display: block; color: #60a5fa; font-size: 10px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.teacher-quote p { margin: 8px 0 0; color: #f8f5f0; font-family: Georgia, serif; font-size: 18px; line-height: 1.5; }
