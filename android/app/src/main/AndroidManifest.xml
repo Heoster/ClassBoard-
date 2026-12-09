@@ -56,7 +56,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="classboard.app" />
-                <data android:scheme="https" android:host="classboard.vercel.app" />
+                <data android:scheme="https" android:host="codeex-studio.vercel.app" />
             </intent-filter>
 
         </activity>
