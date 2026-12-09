@@ -1,27 +1,13 @@
-/**
- * Maples Academy Smartboard Tool: Service Worker
- *
- * Strategy per resource type:
- *   - App shell (HTML, JS, CSS, fonts, icons) → Cache-First
- *   - PDF.js worker CDN                       → Cache-First (stale-while-revalidate on next visit)
- *   - Supabase API / storage                  → Network-First (fall back to cache when offline)
- *   - Everything else                         → Network-First with 4-second timeout
- *
- * On low-power / low-bandwidth devices the cache-first path means the viewer
- * opens instantly from the local cache with zero network round-trips.
- */
+/** Cache immutable assets and the anonymous local viewer only. Never cache
+ * authentication, cloud data, or private pages on a shared device. */
 
-const CACHE_VERSION = "maples-v7";
+const CACHE_VERSION = "maples-v9";
 const SHELL_CACHE   = `${CACHE_VERSION}-shell`;
-const DATA_CACHE    = `${CACHE_VERSION}-data`;
 const CDN_CACHE     = `${CACHE_VERSION}-cdn`;
 
 /** Static app-shell assets to pre-cache on install */
 const PRECACHE_URLS = [
-  "/",
   "/viewer",
-  "/dashboard",
-  "/sign-in",
   "/offline.html",
   "/manifest.json",
   "/favicon.png",
@@ -29,12 +15,6 @@ const PRECACHE_URLS = [
   "/icon-192.png",
   "/icon-512.png",
   "/icon-maskable-512.png",
-];
-
-/** Origins that should use network-first (live data) */
-const NETWORK_FIRST_ORIGINS = [
-  "supabase.co",
-  "supabase.io",
 ];
 
 /** CDN origins to cache aggressively (pdfjs worker, fonts) */
@@ -82,29 +62,28 @@ self.addEventListener("fetch", (event) => {
   // Skip chrome-extension and non-http(s) requests
   if (!url.protocol.startsWith("http")) return;
 
-  // ── Supabase / live data → network-first ──
-  if (NETWORK_FIRST_ORIGINS.some((o) => url.hostname.includes(o))) {
-    event.respondWith(networkFirst(request, DATA_CACHE, 6000));
-    return;
-  }
+  // Auth, storage and all other cross-origin API requests are never cached.
+  if (url.origin !== self.location.origin && !CDN_ORIGINS.includes(url.hostname)) return;
 
   // ── CDN (pdfjs worker, Google Fonts) → cache-first ──
-  if (CDN_ORIGINS.some((o) => url.hostname.includes(o))) {
+  if (url.origin !== self.location.origin && CDN_ORIGINS.includes(url.hostname)) {
     event.respondWith(cacheFirst(request, CDN_CACHE));
     return;
   }
 
   // ── Same-origin Next.js _next/static (JS chunks, CSS) → cache-first ──
-  if (url.pathname.startsWith("/_next/static/")) {
+  if (url.origin === self.location.origin && url.pathname.startsWith("/_next/static/")) {
     event.respondWith(cacheFirst(request, SHELL_CACHE));
     return;
   }
 
-  // ── Same-origin pages & API → network-first, fall back to shell cache ──
-  if (url.origin === self.location.origin) {
+  // Only the anonymous local viewer may fall back to the cached shell.
+  // Never store cloud-document pages, APIs, auth or other private responses.
+  if (url.origin === self.location.origin && request.mode === "navigate" &&
+      url.pathname === "/viewer" && (!url.searchParams.has("doc") || url.searchParams.get("local") === "1")) {
     event.respondWith(networkFirst(request, SHELL_CACHE, 4000));
-    return;
   }
+
 });
 
 // ─── Strategies ───────────────────────────────────────────────────────────────
@@ -118,7 +97,7 @@ async function cacheFirst(request, cacheName) {
   const cached = await cache.match(request);
   if (cached) {
     // Revalidate in background so next visit gets fresh content
-    fetchAndCache(request, cache);
+    void fetchAndCache(request, cache).catch(() => {});
     return cached;
   }
   return fetchAndCache(request, cache);
@@ -126,7 +105,7 @@ async function cacheFirst(request, cacheName) {
 
 /**
  * Network-First with timeout: try network, fall back to cache if offline or slow.
- * Best for HTML pages and Supabase API calls.
+ * Used only for the anonymous local-viewer navigation.
  */
 async function networkFirst(request, cacheName, timeoutMs) {
   const cache = await caches.open(cacheName);
@@ -137,8 +116,8 @@ async function networkFirst(request, cacheName, timeoutMs) {
         setTimeout(() => reject(new Error("timeout")), timeoutMs)
       ),
     ]);
-    if (networkResponse.ok || networkResponse.type === "opaque") {
-      cache.put(request, networkResponse.clone());
+    if (networkResponse.ok && !/no-store|private/i.test(networkResponse.headers.get("cache-control") ?? "")) {
+      await cache.put(request, networkResponse.clone());
     }
     return networkResponse;
   } catch {
@@ -157,45 +136,8 @@ async function networkFirst(request, cacheName, timeoutMs) {
 
 async function fetchAndCache(request, cache) {
   const response = await fetch(request.clone());
-  if (response.ok || response.type === "opaque") {
-    cache.put(request, response.clone());
+  if ((response.ok || response.type === "opaque") && !/no-store|private/i.test(response.headers.get("cache-control") ?? "")) {
+    await cache.put(request, response.clone());
   }
   return response;
 }
-
-// ─── Background sync: retry failed cloud saves ────────────────────────────────
-self.addEventListener("sync", (event) => {
-  if (event.tag === "sync-annotations") {
-    // The viewer app will handle retrying on reconnect.
-    // This tag is registered from viewer-client.tsx when a save fails offline.
-    event.waitUntil(Promise.resolve());
-  }
-});
-
-// ─── Push notifications (placeholder for future teacher alerts) ──────────────
-self.addEventListener("push", (event) => {
-  if (!event.data) return;
-  const data = event.data.json();
-  event.waitUntil(
-    self.registration.showNotification(data.title ?? "Maples Academy", {
-      body: data.body ?? "",
-      icon: "/icon-192.png",
-      badge: "/favicon.png",
-      tag: data.tag ?? "maples-notification",
-      data: { url: data.url ?? "/dashboard" },
-    })
-  );
-});
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const target = event.notification.data?.url ?? "/";
-  event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      for (const client of list) {
-        if (client.url.includes(target)) return client.focus();
-      }
-      return clients.openWindow(target);
-    })
-  );
-});

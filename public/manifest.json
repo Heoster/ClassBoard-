@@ -1,8 +1,9 @@
 {
+  "id": "/viewer",
   "name": "CODEEX Studio",
   "short_name": "CODEEX Studio",
   "description": "Interactive classroom board. Annotate PDFs, draw shapes, present lessons, and export from any device.",
-  "start_url": "/viewer",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": [
@@ -41,28 +42,12 @@
       "purpose": "maskable"
     }
   ],
-  "screenshots": [
-    {
-      "src": "/examples/demo.gif",
-      "sizes": "860x540",
-      "type": "image/gif",
-      "form_factor": "wide",
-      "label": "Annotating a PDF in the smartboard viewer"
-    },
-    {
-      "src": "/examples/mobile.gif",
-      "sizes": "400x700",
-      "type": "image/gif",
-      "form_factor": "narrow",
-      "label": "Mobile upload via QR code"
-    }
-  ],
   "shortcuts": [
     {
       "name": "New Presentation",
       "short_name": "New",
       "description": "Start a blank 16:9 slide presentation",
-      "url": "/viewer",
+      "url": "/viewer?local=1",
       "icons": [
         {
           "src": "/icon-192.png",
@@ -85,22 +70,6 @@
       ]
     }
   ],
-  "share_target": {
-    "action": "/viewer",
-    "method": "POST",
-    "enctype": "multipart/form-data",
-    "params": {
-      "files": [
-        {
-          "name": "file",
-          "accept": [
-            "application/pdf",
-            ".pdf"
-          ]
-        }
-      ]
-    }
-  },
   "handle_links": "preferred",
   "edge_side_panel": {
     "preferred_width": 480

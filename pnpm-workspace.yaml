@@ -1,3 +1,13 @@
 allowBuilds:
-  canvas: set this to true or false
-  esbuild: set this to true or false
+  canvas: false
+  esbuild: true
+  unrs-resolver: true
+overrides:
+  next>postcss: '8.5.23'
+  next>sharp: '^0.35.5'
+  source-map-js: '^1.2.2'
+  tar: '^8.1.5'
+  cross-spawn: '^7.1.1'
+  'brace-expansion@<2': '^1.1.20'
+  'brace-expansion@>=4 <6': '^5.0.12'
+  'zod@>=4': '^4.6.6'

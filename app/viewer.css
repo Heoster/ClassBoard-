@@ -849,7 +849,8 @@
   position: absolute;
   bottom: 12px;
   left: 50%;
-  z-index: 30;
+  /* Keep the eraser menu usable above the tool options panel. */
+  z-index: 36;
   translate: -50% 0;
   max-width: calc(100% - 24px);
 }

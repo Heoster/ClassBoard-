@@ -1,7 +1,19 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+function isPublicRoute(pathname: string) {
+  return pathname === "/" || pathname.startsWith("/sign-in") || pathname.startsWith("/download") ||
+    pathname.startsWith("/.well-known") ||
+    pathname === "/manifest.json" || pathname === "/sw.js" || pathname === "/offline.html" ||
+    pathname.startsWith("/upload") || pathname.startsWith("/_next") || pathname === "/favicon.ico" ||
+    pathname === "/favicon.svg" || pathname === "/apple-touch-icon.svg" || pathname.startsWith("/icon-");
+}
+
 export async function middleware(request: NextRequest) {
+  // A stale repository APK is not a verified release of this version.
+  if (request.nextUrl.pathname === "/CODEEX-STUDIO.apk") return new NextResponse("Android release not available", { status: 404, headers: { "Cache-Control": "no-store" } });
+  // The phone-to-board session handoff is not implemented; fail closed before streaming.
+  if (request.nextUrl.pathname.startsWith("/upload/")) return new NextResponse("Session upload is not available", { status: 404, headers: { "Cache-Control": "no-store" } });
   // The developer page and local viewer work without an account.
   if (request.nextUrl.pathname === "/developer") return NextResponse.next({ request });
   // The local viewer must be reachable without a Supabase session or network.
@@ -15,7 +27,12 @@ export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) return response;
+  if (!url || !key) {
+    if (isPublicRoute(request.nextUrl.pathname)) return response;
+    const loginUrl = new URL("/sign-in", request.url);
+    loginUrl.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
+    return NextResponse.redirect(loginUrl);
+  }
 
   const supabase = createServerClient(url, key, {
     cookies: {
@@ -45,27 +62,12 @@ export async function middleware(request: NextRequest) {
   };
   if (pathname === "/" && user) return redirectWithCookies(new URL("/dashboard", request.url));
 
-  // Public routes: no login required (download APK, auth, assets handled by matcher)
-  const isPublic =
-    pathname === "/" ||
-    pathname.startsWith("/sign-in") ||
-    pathname.startsWith("/download") ||
-    pathname === "/CODEEX-STUDIO.apk" ||
-    pathname.startsWith("/.well-known") ||
-    pathname === "/manifest.json" ||
-    pathname === "/sw.js" ||
-    pathname === "/offline.html" ||
-    pathname.startsWith("/upload") ||   // student QR upload — no auth required
-    pathname.startsWith("/_next") ||
-    pathname === "/favicon.ico" ||
-    pathname === "/favicon.svg" ||
-    pathname === "/apple-touch-icon.svg" ||
-    pathname.startsWith("/icon-");
+  // Public routes do not require authentication.
+  const isPublic = isPublicRoute(pathname);
 
   if (!user && !isPublic) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/sign-in";
-    loginUrl.searchParams.set("next", pathname);
+    const loginUrl = new URL("/sign-in", request.url);
+    loginUrl.searchParams.set("next", pathname + request.nextUrl.search);
     return redirectWithCookies(loginUrl);
   }
   // Logged-in users hitting sign-in should go to their dashboard
