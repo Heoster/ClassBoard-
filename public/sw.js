@@ -1,7 +1,7 @@
 /** Cache immutable assets and the anonymous local viewer only. Never cache
  * authentication, cloud data, or private pages on a shared device. */
 
-const CACHE_VERSION = "maples-v9";
+const CACHE_VERSION = "maples-v10";
 const SHELL_CACHE   = `${CACHE_VERSION}-shell`;
 const CDN_CACHE     = `${CACHE_VERSION}-cdn`;
 
@@ -71,11 +71,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // ── Same-origin Next.js _next/static (JS chunks, CSS) → cache-first ──
-  if (url.origin === self.location.origin && url.pathname.startsWith("/_next/static/")) {
-    event.respondWith(cacheFirst(request, SHELL_CACHE));
-    return;
-  }
+  // Next's development chunks have stable names but change contents. Let the
+  // browser fetch all Next assets normally, rather than mixing cached webpack
+  // runtimes and chunks from different builds or dependency versions.
+  if (url.origin === self.location.origin && url.pathname.startsWith("/_next/")) return;
 
   // Only the anonymous local viewer may fall back to the cached shell.
   // Never store cloud-document pages, APIs, auth or other private responses.

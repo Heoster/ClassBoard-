@@ -68,3 +68,7 @@ CI runs these checks. The test suite includes a local PostgreSQL-compatible test
 ## License
 
 See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### Development cache troubleshooting
+
+Development and production builds use separate output directories (`.cache/next-dev` and `.next`). If a browser still shows a webpack runtime error after an update, export any unsaved local board work, then reload the page; a hard reload may be needed to replace stale scripts. If it persists, stop the development server, remove `.cache/next-dev`, and start it again. The service-worker source does not cache Next.js chunks, and is not currently registered by the application.

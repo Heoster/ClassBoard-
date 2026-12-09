@@ -11,6 +11,9 @@ const allowPreviewEmbedding = isDev && process.env.ARENA_PREVIEW === "1";
 const isCapacitorBuild = process.env.CAPACITOR === "true" || process.env.BUILD_MODE === "capacitor";
 
 const nextConfig = {
+  // Development and production must not overwrite each other's webpack output.
+  // Mixing their chunks can leave an open browser tab with an invalid runtime.
+  distDir: isDev ? ".cache/next-dev" : ".next",
   ...(allowPreviewEmbedding ? { allowedDevOrigins: ["*.e2b.app"] } : {}),
   // ─── Build ──────────────────────────────────────────────────────────────────
   // Capacitor builds use a normal .next build; out/ is populated by the

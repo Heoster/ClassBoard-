@@ -20,6 +20,14 @@ describe("service worker privacy", () => {
       expect(intercepted, url).toBe(false);
     }
   });
+  it("does not cache or intercept Next.js assets, including stable development chunk names", () => {
+    const handlers = loadWorker();
+    for (const path of ["/_next/static/chunks/webpack.js", "/_next/static/chunks/app-pages-internals.js", "/_next/static/chunks/123-abc.js"]) {
+      let intercepted = false;
+      handlers.fetch({ request: { method: "GET", url: `https://classboard.example${path}`, mode: "same-origin" }, respondWith: () => { intercepted = true; } });
+      expect(intercepted, path).toBe(false);
+    }
+  });
   it("retains an offline fallback for the local-only viewer", () => {
     const handlers = loadWorker();
     let intercepted = false;
