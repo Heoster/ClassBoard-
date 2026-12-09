@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.classboard.app',
-  appName: 'ClassBoard',
+  appName: 'CODEEX Studio',
   webDir: 'out',
   server: {
     // For live-reload during dev: uncomment and set your LAN IP
@@ -13,19 +13,19 @@ const config: CapacitorConfig = {
     allowMixedContent: true,
     captureInput: true,
     webContentsDebuggingEnabled: false,
-    backgroundColor: '#0a1120',
+    backgroundColor: '#111214',
     // Landscape by default for classroom boards; user can rotate if needed.
     // Enforced in AndroidManifest.xml as well.
   },
   plugins: {
     SplashScreen: {
       launchShowDuration: 1200,
-      backgroundColor: '#0a1120',
+      backgroundColor: '#111214',
       showSpinner: false,
     },
     StatusBar: {
       overlaysWebView: false,
-      backgroundColor: '#0a1120',
+      backgroundColor: '#111214',
     },
   },
 };

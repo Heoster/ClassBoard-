@@ -1,4 +1,6 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { calligraphyWidth } from "../annotations/strokes";
+import { DEFAULT_BOARD_BACKGROUND } from "../viewer/defaults";
 import type { Annotation } from "../../types/annotation";
 
 function color(hex: string) {
@@ -88,7 +90,7 @@ export const pdfExporter: DocumentExporter = {
         doc.addPage(copiedPage);
       } else {
         const pg = doc.addPage([defaultWidth, defaultHeight]);
-        const bgHex = pageMeta?.background || "#1e293b";
+        const bgHex = pageMeta?.background || DEFAULT_BOARD_BACKGROUND;
         const bgCol = color(bgHex);
         if (bgCol) {
           pg.drawRectangle({
@@ -121,15 +123,15 @@ export const pdfExporter: DocumentExporter = {
         opacity: s.opacity,
       };
 
-      if (["ink", "calligraphy", "highlighter"].includes(annotation.type)) {
+      if (["ink", "calligraphy", "pencil", "marker", "highlighter"].includes(annotation.type)) {
         const points = annotation.points ?? [];
         for (let i = 1; i < points.length; i++) {
           page.drawLine({
             start: { x: points[i - 1].x * width, y: height - points[i - 1].y * height },
             end: { x: points[i].x * width, y: height - points[i].y * height },
             color: strokeCol,
-            thickness: s.strokeWidth,
-            opacity: annotation.type === "highlighter" ? Math.min(s.opacity, 0.45) : s.opacity,
+            thickness: annotation.type === "calligraphy" ? calligraphyWidth(points[i - 1], points[i], s.strokeWidth) : s.strokeWidth,
+            opacity: annotation.type === "highlighter" ? Math.min(s.opacity, 0.45) : annotation.type === "pencil" ? s.opacity * 0.65 : s.opacity,
           });
         }
       } else if (annotation.type === "graph") {

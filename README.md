@@ -1,6 +1,6 @@
 # Smartboard Tool — Free Interactive Classroom Presentation Software
 
-> Open-source smartboard and PDF annotation platform for teachers. Annotate PDFs, draw shapes, present lessons, and export — from any device, in real time. Built with Next.js 15, React 19, and Supabase.
+> **Still in development.** Open-source smartboard and PDF annotation platform for teachers. Annotate PDFs, draw shapes, present lessons, and export — from any device, in real time. Built with Next.js 15, React 19, and Supabase.
 
 [![License](https://img.shields.io/github/license/Heoster/ClassBoard-)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
@@ -26,11 +26,11 @@ Teachers can open any PDF document, annotate it live with pen, shapes, and text,
 
 ## Features
 
-### Drawing and Annotation Tools (25 tools total)
+### Drawing and Annotation Tools
 
 | Category | Tools |
 |---|---|
-| Freehand | Pen (ink), Calligraphy, Highlighter |
+| Freehand | Pen (ink), Calligraphy (angled nib), Pencil, Marker, Highlighter |
 | Erasers | Pixel eraser (partial stroke), Object eraser (full stroke) |
 | Basic shapes | Rectangle, Ellipse, Triangle, Right triangle, Diamond, Parallelogram |
 | Polygons | Pentagon, Hexagon, Octagon, Cross |
@@ -40,17 +40,19 @@ Teachers can open any PDF document, annotate it live with pen, shapes, and text,
 | Data | Graph / coordinate plane |
 
 ### Viewer and Presentation
+- **Ready-to-write board** — new sessions start with the white pen selected on a charcoal blank canvas. For light PDF pages, choose a darker ink colour from the pen settings.
+- **Open locally without uploading** — choose “Open a local PDF” from sign-in, Home, or the viewer. No account is needed; PDFs and edits stay in the current browser session. Export the annotated PDF before closing or refreshing. Cloud library uploads remain available separately.
 - **High-resolution PDF rendering** — renders at 2560px equivalent width; quality never degrades on resize or zoom
 - **16:9 blank canvas** — start a slide presentation without a PDF
 - **Ghost shape preview** — dotted outline shows exact shape position and dimensions while dragging
 - **Draw outside canvas** — annotations can extend beyond the slide boundary onto the dark stage
-- **Zoom and pan** — mouse wheel, click-drag, pinch-to-zoom, double-click to reset
+- **Zoom and pan** — mouse wheel, click-drag, three-finger pinch-to-zoom, double-click to reset
 - **Present mode** — hides all toolbar UI, leaving only the clean slide for projection
 - **Page counter** — auto-hides, shows on navigation
 - **Smooth or instant page transitions**
 
 ### Workspace and Productivity
-- **Draggable floating toolbar** — grip handle to reposition anywhere; double-click to snap back to centre
+- **Draggable floating toolbar** — grip handle to reposition anywhere; double-click to snap back to centre. Use the close button to collapse it and tap Tools to reopen it
 - **Separate draggable shapes panel** — keeps all 15+ shapes and graph accessible as a persistent floating window
 - **Undo / redo** — full deterministic history with Ctrl+Z / Ctrl+Y; also in the header for one-click access
 - **Keyboard shortcuts** — Ctrl+Z undo, Ctrl+Y redo, Delete removes selection, Escape cancels draft
@@ -167,9 +169,10 @@ pnpm test       # Run the Vitest test suite
 
 | Route | Purpose |
 |---|---|
-| `/` | Landing page — redirects authenticated users to the dashboard |
+| `/` | Public product page; signed-in users are directed to the dashboard |
+| `/developer` | Heoster’s developer profile and public social links |
 | `/sign-in` | Email/password authentication |
-| `/dashboard` | Browse and manage saved documents |
+| `/dashboard` | Signed-in workspace to browse and manage saved documents |
 | `/viewer` | Main smartboard workspace — PDF viewer, annotation tools, present mode, export |
 | `/documents` | Full document library with delete and open actions |
 | `/upload` | QR code generation for mobile device pairing |
@@ -221,7 +224,7 @@ Each authenticated user has their own documents isolated by Supabase row-level s
 Annotations are stored as a JSON layer in the Supabase `annotations` table, keyed by document ID and page number. The original PDF file is never modified. Annotations are serialised as normalised 0–1 coordinates and reconstructed on load.
 
 **What devices are supported?**
-Any device with a modern browser — desktop, laptop, tablet (including Apple Pencil on iPad), and interactive smartboard displays. Pinch-to-zoom and touch drawing are fully supported.
+Any device with a modern browser — desktop, laptop, tablet (including Apple Pencil on iPad), and interactive smartboard displays. Three-finger pinch-to-zoom and touch drawing are supported.
 
 **Can I export my annotations?**
 Yes — use the 📥 Export PDF button in the top bar, or the Settings → Document tab. Annotations are baked into the exported PDF using pdf-lib.

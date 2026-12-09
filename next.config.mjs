@@ -5,10 +5,13 @@
 // 'unsafe-eval' in dev or the browser throws an EvalError before the page boots.
 // In production the refresh runtime is never shipped, so we keep the strict CSP.
 const isDev = process.env.NODE_ENV === "development";
+// Arena previews are embedded cross-origin; keep production clickjacking protection.
+const allowPreviewEmbedding = isDev && process.env.ARENA_PREVIEW === "1";
 
 const isCapacitorBuild = process.env.CAPACITOR === "true" || process.env.BUILD_MODE === "capacitor";
 
 const nextConfig = {
+  ...(allowPreviewEmbedding ? { allowedDevOrigins: ["*.e2b.app"] } : {}),
   // ─── Build ──────────────────────────────────────────────────────────────────
   // Capacitor builds use a normal .next build; out/ is populated by the
   // build-apk.sh script by copying the standalone/static assets. We do not
@@ -52,7 +55,7 @@ const nextConfig = {
         source: "/(.*)",
         headers: [
           // Prevent clickjacking
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          ...(allowPreviewEmbedding ? [] : [{ key: "X-Frame-Options", value: "SAMEORIGIN" }]),
           // Stop browsers guessing MIME types
           { key: "X-Content-Type-Options", value: "nosniff" },
           // Referrer policy — don't leak URL to third parties
@@ -78,7 +81,7 @@ const nextConfig = {
               "img-src 'self' data: blob: https://*.supabase.co https://*.supabase.io",
               "connect-src 'self' https://*.supabase.co https://*.supabase.io wss://*.supabase.co https://unpkg.com",
               "worker-src 'self' blob: https://unpkg.com",
-              "frame-ancestors 'self'",
+              ...(allowPreviewEmbedding ? [] : ["frame-ancestors 'self'"]),
             ].join("; "),
           },
         ],

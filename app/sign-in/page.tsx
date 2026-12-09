@@ -1,15 +1,22 @@
 import Link from "next/link";
+import { BrandMark, DevelopmentBadge } from "../../components/app/brand";
 import { CaretLeft, DownloadSimple, DeviceMobile } from "@phosphor-icons/react/ssr";
 import { SignInPanel } from "../../components/auth/sign-in-panel";
 
 export default function SignInPage() {
   return (
     <main className="centered-shell" style={{ maxWidth: "440px" }}>
+      <div className="app-page-brand"><BrandMark /><strong>CODEEX Studio</strong><DevelopmentBadge /></div>
       <div className="stack" style={{ gap: "0.25rem" }}>
         <h1>Sign in</h1>
-        <p className="muted">Sign in to access your dashboard, library and board. App requires login.</p>
+        <p className="muted">Sign in to access your dashboard and cloud library, or use the board without an account.</p>
       </div>
       <SignInPanel />
+      <div className="card" style={{ padding: "1rem", marginTop: "1.25rem", display: "grid", gap: "0.75rem" }}>
+        <strong>Use without signing in</strong>
+        <p className="muted">Open a PDF on this device without uploading it. Export your work before leaving.</p>
+        <Link href="/viewer?local=1" className="btn btn-secondary btn-block">Open a local PDF</Link>
+      </div>
 
       {/* Download App — available without login */}
       <div className="card" style={{ padding: "1rem", marginTop: "1.25rem", display: "grid", gap: "0.75rem" }}>

@@ -65,7 +65,7 @@ export function AnnotationShape(props: ShapeComponentProps & { viewportScale?: n
 
   const wrappedProps = { ...props, onPointerDown: wrappedOnPointerDown };
 
-  const brushTypes = ["ink", "calligraphy", "highlighter"];
+  const brushTypes = ["ink", "calligraphy", "pencil", "marker", "highlighter"];
   const basicShapeTypes = ["rectangle", "ellipse", "triangle", "diamond", "star", "cloud",
     "pentagon", "hexagon", "octagon", "heart", "cross", "parallelogram", "right-triangle", "cylinder"];
   const connectorTypes = ["line", "arrow"];

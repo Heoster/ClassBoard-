@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandMark, DevelopmentBadge } from "../../components/app/brand";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { CaretLeft, DeviceMobile, DownloadSimple } from "@phosphor-icons/react/ssr";
@@ -35,10 +36,11 @@ export default function DownloadPage() {
       </Link>
 
       <div className="brand-lockup">
-        <span className="brand-mark" aria-hidden="true"><DeviceMobile size={24} /></span>
+        <BrandMark />
         <div>
           <strong>CODEEX Studio</strong>
           <small>Android app</small>
+          <DevelopmentBadge />
         </div>
       </div>
 

@@ -8,16 +8,15 @@ export const metadata: Metadata = {
   title: "CODEEX Studio",
   description: "Teach, present, annotate, and share from any device.",
   applicationName: "CODEEX Studio",
+  manifest: "/manifest.json",
+  icons: { icon: [{ url: "/favicon.png", type: "image/png" }], apple: [{ url: "/apple-touch-icon.png", type: "image/png" }] },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f5f9" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a1120" },
-  ],
+  themeColor: "#111214",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
