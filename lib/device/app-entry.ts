@@ -1,0 +1,2 @@
+/** Runs before the marketing page paints; installed apps enter the board instead. */
+export const installedAppEntryScript = `(function(){try{if((window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())||window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.navigator.standalone){document.documentElement.classList.add('native-entry');window.location.replace('/viewer?local=1')}}catch(e){}})();`;

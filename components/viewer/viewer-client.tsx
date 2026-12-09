@@ -12,9 +12,15 @@ import { useSearchParams } from "next/navigation";
 import { importDocument } from "../../lib/importers";
 import { pdfExporter } from "../../lib/export/pdf-exporter";
 import { bounds, normalizePoint } from "../../lib/annotations/geometry";
+import { isStrokeTap } from "../../lib/annotations/strokes";
+import { DEFAULT_BOARD_BACKGROUND, DEFAULT_BOARD_TOOL, DEFAULT_PEN_COLOR } from "../../lib/viewer/defaults";
+import { startTouchZoom, updateTouchZoom, type TouchZoomGesture } from "../../lib/viewer/touch-zoom";
+import { BrushShape } from "../shapes/brush-shape";
+import { PenOptions } from "./pen-options";
+import { BrandMark, DevelopmentBadge } from "../app/brand";
 import { getSupabaseBrowserClient } from "../../lib/supabase/client";
 import { createId } from "../../lib/id";
-import type { Annotation, AnnotationType, Point } from "../../types/annotation";
+import type { Annotation, AnnotationType, BrushType, Point } from "../../types/annotation";
 import { AnnotationShape, TransformBoundingBox, type TransformHandle } from "../shapes";
 
 const strokeColors = ["#000000", "#ffffff", "#2563eb", "#dc2626", "#16a34a", "#ca8a04"];
@@ -30,7 +36,7 @@ const fontFamilies = [
   { label: "Playfair / Classic", val: "'Playfair Display', Georgia, serif" },
 ];
 const fontSizePresets = [18, 28, 36, 48, 64, 80, 96, 120];
-const drawingTypes: AnnotationType[] = ["ink", "calligraphy", "highlighter"];
+const drawingTypes: AnnotationType[] = ["ink", "calligraphy", "pencil", "marker", "highlighter"];
 type ViewerPage = { id: string; sourcePage?: number; background: string; aspectRatio?: "16:9" | "4:3" | "portrait" };
 const pageLayoutKey = (documentId: string) => `maples-page-layout:${documentId}`;
 
@@ -40,54 +46,8 @@ const PALM_HOLDOFF_MS = 1200;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 type PointerOwner = { id: number; type: string };
-type PinchGesture = { ids: [number, number]; startDist: number; startMid: Point; startZoom: number; startPan: Point };
 const clampZoom = (value: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const capturePointer = (el: Element, id: number) => { try { el.setPointerCapture(id); } catch {} };
-
-function smoothStrokePoints(points: Point[], passes = 1): Point[] {
-  if (!points || points.length <= 2) return points;
-  let pts = points;
-  for (let pass = 0; pass < passes; pass++) {
-    const next: Point[] = [pts[0]];
-    for (let i = 1; i < pts.length - 1; i++) {
-      const prev = pts[i - 1];
-      const curr = pts[i];
-      const upcoming = pts[i + 1];
-      next.push({ x: prev.x * 0.25 + curr.x * 0.5 + upcoming.x * 0.25, y: prev.y * 0.25 + curr.y * 0.5 + upcoming.y * 0.25 });
-    }
-    next.push(pts[pts.length - 1]);
-    pts = next;
-  }
-  return pts;
-}
-
-function pointsToSmoothPath(rawPoints: { x: number; y: number }[]): string {
-  if (!rawPoints || rawPoints.length === 0) return "";
-  if (rawPoints.length === 1) {
-    const p = rawPoints[0];
-    return `M ${p.x * 1000} ${p.y * 1000} L ${(p.x + 0.0005) * 1000} ${(p.y + 0.0005) * 1000}`;
-  }
-  if (rawPoints.length === 2) {
-    return `M ${rawPoints[0].x * 1000} ${rawPoints[0].y * 1000} L ${rawPoints[1].x * 1000} ${rawPoints[1].y * 1000}`;
-  }
-  const p0 = rawPoints[0];
-  const p1 = rawPoints[1];
-  const midX = (p0.x + p1.x) / 2;
-  const midY = (p0.y + p1.y) / 2;
-  let d = `M ${p0.x * 1000} ${p0.y * 1000} L ${midX * 1000} ${midY * 1000}`;
-  for (let i = 1; i < rawPoints.length - 1; i++) {
-    const curr = rawPoints[i];
-    const next = rawPoints[i + 1];
-    const nextMidX = (curr.x + next.x) / 2;
-    const nextMidY = (curr.y + next.y) / 2;
-    d += ` Q ${curr.x * 1000} ${curr.y * 1000}, ${nextMidX * 1000} ${nextMidY * 1000}`;
-  }
-  const lastPt = rawPoints[rawPoints.length - 1];
-  d += ` L ${lastPt.x * 1000} ${lastPt.y * 1000}`;
-  return d;
-}
 
 function distToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
@@ -210,7 +170,7 @@ function PageThumbnail({ pdf, sourcePage, pageNumber, background, active, onClic
       if (canvas) {
         canvas.width = 320; canvas.height = 180;
         const ctx = canvas.getContext("2d");
-        if (ctx) { ctx.fillStyle = background || "#1e293b"; ctx.fillRect(0, 0, 320, 180); }
+        if (ctx) { ctx.fillStyle = background || DEFAULT_BOARD_BACKGROUND; ctx.fillRect(0, 0, 320, 180); }
       }
       return () => { cancelled = true; };
     }
@@ -247,9 +207,9 @@ function ConfirmDialog({ message, onConfirm, onCancel }: { message: string; onCo
 }
 
 // Dock button: icon over a short label. Sized for a 48px-plus touch target.
-function DockButton({ icon, label, active = false, expanded, disabled = false, onClick, title }: {
+function DockButton({ icon, label, active = false, expanded, disabled = false, onClick, title, controls }: {
   icon: ReactNode; label: string; active?: boolean; expanded?: boolean; disabled?: boolean;
-  onClick: () => void; title?: string;
+  onClick: () => void; title?: string; controls?: string;
 }) {
   return (
     <button
@@ -261,7 +221,8 @@ function DockButton({ icon, label, active = false, expanded, disabled = false, o
       aria-label={label}
       aria-pressed={active}
       aria-expanded={expanded}
-      aria-haspopup={expanded === undefined ? undefined : "menu"}
+      aria-haspopup={expanded === undefined || controls ? undefined : "menu"}
+      aria-controls={controls}
     >
       <span className="dock-btn-icon" aria-hidden="true">{icon}</span>
       <span className="dock-btn-label">{label}</span>
@@ -351,6 +312,9 @@ export function ViewerClient() {
   const pageEl = useRef<HTMLDivElement>(null);   // ref to .page div for coordinate calc
   const stage = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  // Invalidates in-flight cloud and local document loads when switching files.
+  const documentLoadVersion = useRef(0);
   const renderTask = useRef<{ cancel: () => void; promise: Promise<void> } | null>(null);
   const renderQueue = useRef(Promise.resolve());
   const searchParams = useSearchParams();
@@ -358,16 +322,23 @@ export function ViewerClient() {
   const [source, setSource] = useState<ArrayBuffer | null>(null);
   const [pdf, setPdf] = useState<any>();
   const [documentId, setDocumentId] = useState<string>();
+  const [isLocalDocument, setIsLocalDocument] = useState(false);
   const [documentName, setDocumentName] = useState("Untitled presentation");
   const [page, setPage] = useState(1);
   const [pageOrder, setPageOrder] = useState<ViewerPage[]>([]);
-  const [tool, setTool] = useState<AnnotationType | "select" | "pan">("select");
+  const [tool, setTool] = useState<AnnotationType | "select" | "pan">(DEFAULT_BOARD_TOOL);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [history, setHistory] = useState<Annotation[][]>([]);
   const [future, setFuture] = useState<Annotation[][]>([]);
-  const [draft, setDraft] = useState<Point[] | null>(null);
+  const [draft, setDraftState] = useState<Point[] | null>(null);
+  const draftRef = useRef<Point[] | null>(null);
+  const setDraft = (value: Point[] | null | ((previous: Point[] | null) => Point[] | null)) => {
+    const next = typeof value === "function" ? value(draftRef.current) : value;
+    draftRef.current = next;
+    setDraftState(next);
+  };
   const [selectedId, setSelectedId] = useState<string>();
-  const [color, setColor] = useState("#2563eb");
+  const [color, setColor] = useState(DEFAULT_PEN_COLOR);
   const [fontFamily, setFontFamily] = useState("Inter, system-ui, sans-serif");
   const [fontSize, setFontSize] = useState(() => {
     // Responsive default: scale with viewport width for optimal
@@ -412,10 +383,10 @@ export function ViewerClient() {
   const [width, setWidth] = useState(3);
   const [size, setSize] = useState(100);
   const [presenting, setPresenting] = useState(false);
-  const [status, setStatusRaw] = useState("Cloud sync ready");
+  const [status, setStatusRaw] = useState("Choose a PDF to open locally");
   // The page list starts open on wide screens and collapsed on phones, where it would cover the slide.
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === "undefined" || window.matchMedia("(min-width: 600px)").matches);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [textPoints, setTextPoints] = useState<Point[] | null>(null);
@@ -426,9 +397,9 @@ export function ViewerClient() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [gesturing, setGesturing] = useState(false);
   const [eraserPos, setEraserPos] = useState<Point | null>(null);
-  const [activeDropdown, setActiveDropdown] = useState<"pen" | "eraser" | "shape" | "line" | null>(null);
+  const [activeDropdown, setActiveDropdown] = useState<"eraser" | "shape" | "line" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [autoHideDock, setAutoHideDock] = useState(true);
+  const [autoHideDock, setAutoHideDock] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   // Settings extras
   const [gridType, setGridType] = useState<"dots" | "lines" | "none">("none");
@@ -488,10 +459,8 @@ export function ViewerClient() {
     const onClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (!target.closest(".selection-mini-bar")) setMiniColorOpen(false);
-      if (!target.closest(".tool-dropdown-container") && !target.closest(".zoom-controls-wrapper")) {
-        setActiveDropdown(null);
-        setZoomMenuOpen(false);
-      }
+      if (!target.closest(".dock-wrap")) setActiveDropdown(null);
+      if (!target.closest(".zoom-anchor")) setZoomMenuOpen(false);
     };
     document.addEventListener("click", onClickOutside);
     return () => document.removeEventListener("click", onClickOutside);
@@ -591,49 +560,60 @@ export function ViewerClient() {
   }, [selectedAnnotation, presenting, transforming, page, zoom, pan, annotations]);
 
 
-  const initBlankDocument = async (title = "Untitled Slide Presentation") => {
-    setPdf(null); setSource(null);
-    const defaultPages: ViewerPage[] = [{ id: "blank-1", background: "#1e293b", aspectRatio: "16:9" }];
-    let cloudId: string | undefined;
-    let client;
-    try { client = getSupabaseBrowserClient(); } catch {}
-    if (client) {
-      const { data: { user } } = await client.auth.getUser();
-      if (user) {
-        const { data: record } = await client.from("documents")
-          .insert({ owner_id: user.id, filename: title, document_type: "pdf", storage_path: "blank" })
-          .select("id").single();
-        if (record) cloudId = record.id;
-      }
-    }
-    const newDocId = cloudId || createId();
-    setDocumentId(newDocId);
+  const initBlankDocument = (title = "Untitled Slide Presentation") => {
+    ++documentLoadVersion.current;
+    setPdf(null); setSource(null); setDocumentId(undefined); setIsLocalDocument(true);
     setDocumentName(title);
-    setPageOrder(defaultPages);
-    setPage(1);
-    setAnnotations([]);
-    setHistory([]);
-    setFuture([]);
-    setStatus(cloudId ? "Cloud presentation ready" : "16:9 Presentation Canvas ready");
-    if (cloudId) void saveCloud([], defaultPages, cloudId).catch(err => setStatus(err instanceof Error ? err.message : "Cloud save failed"));
+    setPageOrder([{ id: "blank-1", background: DEFAULT_BOARD_BACKGROUND, aspectRatio: "16:9" }]);
+    setPage(1); setAnnotations([]); setHistory([]); setFuture([]); setSelectedId(undefined);
+    setStatus("Local presentation ready — export to save your work");
   };
 
-  const loadPdf = async (data: ArrayBuffer, savedPages?: ViewerPage[]) => {
+  const initCloudBlankDocument = async () => {
+    const version = ++documentLoadVersion.current;
+    const defaultPages: ViewerPage[] = [{ id: "blank-1", background: DEFAULT_BOARD_BACKGROUND, aspectRatio: "16:9" }];
+    setIsLoading(true);
+    setStatus("Creating cloud presentation…");
+    try {
+      const client = getSupabaseBrowserClient();
+      const { data: { user }, error: authError } = await client.auth.getUser();
+      if (authError) throw authError;
+      if (!user) throw new Error("Sign in to create a cloud presentation.");
+      const { data: record, error } = await client.from("documents")
+        .insert({ owner_id: user.id, filename: "New 16:9 Presentation", document_type: "pdf", storage_path: "blank" })
+        .select("id").single();
+      if (error || !record) throw error ?? new Error("Could not create the cloud presentation.");
+      if (version !== documentLoadVersion.current) return;
+      setPdf(null); setSource(null); setDocumentId(record.id); setIsLocalDocument(false);
+      setDocumentName("New 16:9 Presentation"); setPageOrder(defaultPages);
+      setPage(1); setAnnotations([]); setHistory([]); setFuture([]); setSelectedId(undefined);
+      await saveCloud([], defaultPages, record.id);
+    } catch (error) {
+      if (version === documentLoadVersion.current) setStatus(error instanceof Error ? error.message : "Cloud presentation failed");
+    } finally {
+      if (version === documentLoadVersion.current) setIsLoading(false);
+    }
+  };
+
+  const loadPdf = async (data: ArrayBuffer, savedPages?: ViewerPage[], version = documentLoadVersion.current) => {
     const pdfjs = await import("pdfjs-dist");
-    pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
     const doc = await pdfjs.getDocument({ data: data.slice(0) }).promise;
+    if (version !== documentLoadVersion.current) { await doc.destroy(); return false; }
     setSource(data);
     setPdf(doc);
     setPageOrder(savedPages?.length ? savedPages : Array.from({ length: doc.numPages }, (_, i) => ({ id: `pdf-${i + 1}`, sourcePage: i + 1, background: "#ffffff" })));
     setPage(1);
+    return true;
   };
 
-  const loadCloudDocument = async (record: { id: string; filename: string; storage_path: string }) => {
+  const loadCloudDocument = async (record: { id: string; filename: string; storage_path: string }, version: number) => {
     const client = getSupabaseBrowserClient();
     setStatus("Loading from cloud…");
     setIsLoading(true);
     try {
       const { data: rows, error: annotationError } = await client.from("annotations").select("annotation").eq("document_id", record.id);
+      if (version !== documentLoadVersion.current) return;
       if (annotationError) throw annotationError;
       const rawAnnotations = (rows ?? []).map(row => row.annotation as Annotation);
       const layoutRecord = rawAnnotations.find(a => (a.type as string) === "__page_layout__");
@@ -642,6 +622,7 @@ export function ViewerClient() {
         .map(a => ({ ...a, documentId: record.id }));
 
       setDocumentId(record.id);
+      setIsLocalDocument(false);
       setDocumentName(shortTitle(record.filename));
       setAnnotations(restoredAnnotations);
 
@@ -658,45 +639,56 @@ export function ViewerClient() {
 
       if (record.storage_path === "blank") {
         setPdf(null); setSource(null);
-        setPageOrder(savedPages?.length ? savedPages : [{ id: "blank-1", background: "#1e293b", aspectRatio: "16:9" }]);
+        setPageOrder(savedPages?.length ? savedPages : [{ id: "blank-1", background: DEFAULT_BOARD_BACKGROUND, aspectRatio: "16:9" }]);
         setPage(1);
         setStatus("Synced across devices");
         return;
       }
 
       const { data: file, error: fileError } = await client.storage.from("documents").download(record.storage_path);
+      if (version !== documentLoadVersion.current) return;
       if (fileError || !file) throw fileError ?? new Error("The document could not be downloaded.");
-      await loadPdf(await file.arrayBuffer(), savedPages);
-      setStatus("Synced across devices");
+      if (await loadPdf(await file.arrayBuffer(), savedPages, version)) setStatus("Synced across devices");
     } finally {
-      setIsLoading(false);
+      if (version === documentLoadVersion.current) setIsLoading(false);
     }
   };
 
   useEffect(() => {
+    // The default viewer is local-first. Cloud documents open only by explicit ID.
+    const requestedId = searchParams.get("doc");
+    if (!requestedId || searchParams.get("local") === "1") return;
+    const version = ++documentLoadVersion.current;
     let cancelled = false;
+    setIsLoading(true);
     void (async () => {
-      let client;
-      try { client = getSupabaseBrowserClient(); } catch { return; }
+      const client = getSupabaseBrowserClient();
       const { data: { user } } = await client.auth.getUser();
-      if (!user || cancelled) return;
-      const requestedId = searchParams.get("doc");
-      const result = requestedId
-        ? await client.from("documents").select("id,filename,storage_path").eq("id", requestedId).maybeSingle()
-        : await client.from("documents").select("id,filename,storage_path").order("updated_at", { ascending: false }).limit(1).maybeSingle();
-      if (result.data && !cancelled) await loadCloudDocument(result.data);
-    })().catch(err => { if (!cancelled) setStatus(err instanceof Error ? err.message : "Cloud document unavailable"); });
+      if (!user) throw new Error("Sign in to open a cloud document.");
+      const { data, error } = await client.from("documents").select("id,filename,storage_path").eq("id", requestedId).maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("Cloud document not found.");
+      if (!cancelled && version === documentLoadVersion.current) await loadCloudDocument(data, version);
+    })().catch(err => { if (!cancelled && version === documentLoadVersion.current) setStatus(err instanceof Error ? err.message : "Cloud document unavailable"); })
+      .finally(() => { if (!cancelled && version === documentLoadVersion.current) setIsLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!isLocalDocument) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [isLocalDocument]);
+
   // ─── Input arbitration ────────────────────────────────────────────────────
   // Every pointer is tracked by id, so a resting palm can never draw, drag, or
-  // zoom while a stylus is writing, and two fingers always mean "navigate".
+  // zoom while a stylus is writing. Multiple fingers cancel single-touch work.
   //   pen    draws, selects, erases, and pans when the Pan tool is active.
   //   touch  ignored while a pen is in contact or was active in the last
-  //          PALM_HOLDOFF_MS. Two fingers start a pinch-zoom and pan gesture
-  //          that cancels any single-finger stroke, erase, or drag.
+  //          PALM_HOLDOFF_MS. Two fingers cancel single-touch work; three fingers
+  //          start a pinch-zoom and pan gesture.
   //   mouse  unchanged: left button draws, middle button pans.
   const frame = useRef<HTMLDivElement>(null);
   const touchPoints = useRef(new Map<number, Point>());
@@ -707,7 +699,7 @@ export function ViewerClient() {
   const eraseOwner = useRef<(PointerOwner & { snapshot: Annotation[] }) | null>(null);
   const panOwner = useRef<(PointerOwner & { start: Point; origin: Point }) | null>(null);
   const transformOwner = useRef<PointerOwner | null>(null);
-  const gestureRef = useRef<PinchGesture | null>(null);
+  const gestureRef = useRef<TouchZoomGesture | null>(null);
 
   const penRecentlyActive = () => penContacts.current.size > 0 || Date.now() - lastPenAt.current < PALM_HOLDOFF_MS;
 
@@ -746,7 +738,7 @@ export function ViewerClient() {
   };
 
   // Drops whatever a finger started. Runs when a pen touches down or when a
-  // second finger turns the input into a navigation gesture.
+  // a second finger touches down before a possible navigation gesture.
   const cancelTouchWork = () => {
     if (drawOwner.current?.type === "touch") {
       drawOwner.current = null;
@@ -761,38 +753,19 @@ export function ViewerClient() {
   };
 
   const startGesture = () => {
-    const entries = [...touchPoints.current.entries()];
-    if (entries.length < 2) return;
-    const [[idA, a], [idB, b]] = entries;
+    const gesture = startTouchZoom(touchPoints.current, zoomRef.current, panRef.current);
+    if (!gesture) return;
     cancelTouchWork();
-    ignoredPointers.current.add(idA);
-    ignoredPointers.current.add(idB);
-    gestureRef.current = {
-      ids: [idA, idB],
-      startDist: Math.max(distance(a, b), 1),
-      startMid: midpoint(a, b),
-      startZoom: zoomRef.current,
-      startPan: { ...panRef.current },
-    };
+    gestureRef.current = gesture;
     setGesturing(true);
   };
 
-  // Keeps the content under the midpoint fixed while the fingers move:
-  // pan' = (M - C) - k * (M0 - C - pan0), where k = zoom' / zoom0.
+  // The three-finger centroid stays anchored while their spread changes.
   const updateGesture = () => {
-    const g = gestureRef.current;
-    if (!g) return;
-    const a = touchPoints.current.get(g.ids[0]);
-    const b = touchPoints.current.get(g.ids[1]);
-    if (!a || !b) return;
-    const nextZoom = clampZoom(g.startZoom * (distance(a, b) / g.startDist));
-    const k = nextZoom / g.startZoom;
-    const m = midpoint(a, b);
-    const c = frameCenter();
-    applyView(nextZoom, {
-      x: (m.x - c.x) - k * (g.startMid.x - c.x - g.startPan.x),
-      y: (m.y - c.y) - k * (g.startMid.y - c.y - g.startPan.y),
-    });
+    const gesture = gestureRef.current;
+    if (!gesture) return;
+    const view = updateTouchZoom(gesture, touchPoints.current, frameCenter(), MIN_ZOOM, MAX_ZOOM);
+    if (view) applyView(view.zoom, view.pan);
   };
 
   const endGesture = () => {
@@ -809,6 +782,8 @@ export function ViewerClient() {
       lastPenAt.current = Date.now();
       endGesture();
       cancelTouchWork();
+      for (const touchId of touchPoints.current.keys()) ignoredPointers.current.add(touchId);
+      touchPoints.current.clear();
     } else if (e.pointerType === "touch") {
       if (penRecentlyActive()) {
         ignoredPointers.current.add(id);
@@ -816,9 +791,14 @@ export function ViewerClient() {
         return;
       }
       touchPoints.current.set(id, pt);
-      if (gestureRef.current || touchPoints.current.size >= 2) {
-        if (!gestureRef.current) startGesture();
-        ignoredPointers.current.add(id);
+      if (touchPoints.current.size >= 2) {
+        // Reserve all fingers for navigation, but do not zoom until three are down.
+        cancelTouchWork();
+        for (const touchId of touchPoints.current.keys()) {
+          ignoredPointers.current.add(touchId);
+          capturePointer(e.currentTarget, touchId);
+        }
+        if (!gestureRef.current && touchPoints.current.size >= 3) startGesture();
         e.stopPropagation();
         return;
       }
@@ -906,14 +886,18 @@ export function ViewerClient() {
           setEraserPos(pt);
           if (eraseOwner.current?.id === id) eraseAtPoint(pt);
         } else if (drawOwner.current?.id === id) {
-          // Coalesced-agnostic append for stage drawing (rare case)
+          // The stage captures moves before the overlay, so collect coalesced
+          // stylus samples here as well (important for small, fast curves).
+          const samples = e.nativeEvent.getCoalescedEvents?.() ?? [];
+          const points = samples.length ? samples.map(sample => pointFromStage(sample)).filter((p): p is Point => p !== null) : [pt];
           setDraft(curr => {
-            if (!curr) return [pt];
-            const last = curr.at(-1);
-            if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.0006) return [...curr, pt];
-            return curr;
+            const updated = curr ? [...curr] : [];
+            for (const p of points) {
+              const last = updated.at(-1);
+              if (!last || p.x !== last.x || p.y !== last.y) updated.push(p);
+            }
+            return updated;
           });
-          // Mirror eraserPos for laser style feedback not needed here
         }
       }
       // Don't block pan if this was a pan gesture; pan already handled above
@@ -1025,7 +1009,7 @@ export function ViewerClient() {
       const updated = [...curr];
       for (const p of newPoints) {
         const last = updated.at(-1);
-        if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 0.0006) updated.push(p);
+        if (!last || p.x !== last.x || p.y !== last.y) updated.push(p);
       }
       return updated;
     });
@@ -1068,7 +1052,7 @@ export function ViewerClient() {
         target.width = 960; target.height = 540;
         target.style.aspectRatio = "16/9";
         const ctx = target.getContext("2d");
-        if (ctx) { ctx.fillStyle = currentPage.background || "#1e293b"; ctx.fillRect(0, 0, 960, 540); }
+        if (ctx) { ctx.fillStyle = currentPage.background || DEFAULT_BOARD_BACKGROUND; ctx.fillRect(0, 0, 960, 540); }
         return;
       }
       const renderedPage = await pdf.getPage(currentPage.sourcePage);
@@ -1304,31 +1288,36 @@ export function ViewerClient() {
     return null;
   };
 
-  const open = async (file: File) => {
-    let client;
-    try { client = getSupabaseBrowserClient(); } catch {
-      setStatus("Supabase is not configured. Viewing locally.");
+  const openLocal = async (file: File) => {
+    const version = ++documentLoadVersion.current;
+    setIsLoading(true);
+    setStatus("Opening PDF on this device…");
+    try {
       const imported = await importDocument(file);
-      await loadPdf(imported.data);
-      return;
-    }
-    const imported = await importDocument(file);
-    const { data: { user } } = await client.auth.getUser();
-    if (!user) {
-      await loadPdf(imported.data);
+      if (!(await loadPdf(imported.data, undefined, version))) return;
+      // Local files never acquire a cloud document ID, so saveCloud is a no-op.
+      setDocumentId(undefined);
+      setIsLocalDocument(true);
       setDocumentName(shortTitle(imported.name));
-      setStatus("Local file loaded (sign in to save cloud revisions)");
-      return;
+      setAnnotations([]); setHistory([]); setFuture([]); setSelectedId(undefined);
+      setDraft(null);
+      setStatus("Local PDF opened — export to save your work");
+    } catch (error) {
+      if (version === documentLoadVersion.current) setStatus(error instanceof Error ? `Could not open PDF: ${error.message}` : "Could not open PDF.");
+    } finally {
+      if (version === documentLoadVersion.current) setIsLoading(false);
     }
-    const path = `${user.id}/${createId()}-${imported.name}`;
-    const { error: uploadError } = await client.storage.from("documents").upload(path, new Blob([imported.data], { type: imported.mimeType }), { contentType: imported.mimeType });
-    if (uploadError) throw uploadError;
-    const { data: record, error: documentError } = await client.from("documents")
-      .insert({ owner_id: user.id, filename: imported.name, document_type: imported.sourceType, storage_path: path })
-      .select("id,filename,storage_path").single();
-    if (documentError || !record) throw documentError ?? new Error("Could not create the cloud document.");
-    setAnnotations([]); setHistory([]); setFuture([]);
-    await loadCloudDocument(record);
+  };
+
+  const chooseLocal = (file: File) => {
+    if (isLocalDocument) {
+      showConfirm("Open another PDF? Your current local session will be lost unless you export it first.", () => {
+        setConfirmState(null);
+        void openLocal(file);
+      });
+    } else {
+      void openLocal(file);
+    }
   };
 
   // Converts a pointer event to normalised 0-1 coordinates relative to the
@@ -1359,11 +1348,11 @@ export function ViewerClient() {
   // FIX: pencil (freehand) on empty space now converts a single tap to a
   // visible dot so a quick pen tap is never lost.
   const finish = (e: PointerEvent) => {
-    if (!draft || (!overlay.current && !pageEl.current) || tool === "select" || tool === "pan" || tool.includes("eraser")) return;
+    if (!draftRef.current || (!overlay.current && !pageEl.current) || tool === "select" || tool === "pan" || tool.includes("eraser")) return;
     // Use point() but fall back to pageEl if overlay missing (stage-started stroke)
     let endPt: Point;
     try { endPt = point(e); } catch { return; }
-    const points = draft.length ? [...draft, endPt] : [endPt];
+    const points = [...draftRef.current, endPt];
     let rawBox = bounds(points);
     const isClick = rawBox.width < 0.02 && rawBox.height < 0.02;
 
@@ -1383,7 +1372,7 @@ export function ViewerClient() {
     // Pencil / highlighter tap → convert to a visible dot.
     // Previous behaviour produced a near-invisible stroke for a single-point
     // tap on empty canvas. We now expand it to a short stroke.
-    if (isClick && drawingTypes.includes(tool as AnnotationType)) {
+    if (drawingTypes.includes(tool as AnnotationType) && isStrokeTap(points, (pageEl.current ?? overlay.current!).getBoundingClientRect())) {
       const pt = points[0];
       const dotRadius = (tool === "highlighter" ? Math.max(width, 14) : width) / 1400;
       // Create a two-point tiny stroke so it renders as a dot
@@ -1408,7 +1397,7 @@ export function ViewerClient() {
 
     let pts: Point[] | undefined;
     if (drawingTypes.includes(tool as AnnotationType)) {
-      pts = smoothStrokePoints(points, 1);
+      pts = points;
     } else if (tool === "line" || tool === "arrow") {
       pts = isClick ? [{ x: rawBox.x, y: rawBox.y }, { x: rawBox.x + rawBox.width, y: rawBox.y + rawBox.height }] : points;
     }
@@ -1542,7 +1531,7 @@ export function ViewerClient() {
   const addBlankPage = () => {
     const insertAt = page;
     const next = [...pageOrder];
-    next.splice(insertAt, 0, { id: createId(), background: "#1e293b", aspectRatio: "16:9" });
+    next.splice(insertAt, 0, { id: createId(), background: DEFAULT_BOARD_BACKGROUND, aspectRatio: "16:9" });
     const nextAnnotations = annotations.map(a => a.pageNumber > page ? { ...a, pageNumber: a.pageNumber + 1 } : a);
     setPageOrder(next); setAnnotations(nextAnnotations);
     if (documentId) window.localStorage.setItem(pageLayoutKey(documentId), JSON.stringify(next));
@@ -1575,7 +1564,7 @@ export function ViewerClient() {
     if (pageOrder.length <= 1) {
       showConfirm("This is the only page. Clear all annotations and reset this page?", () => {
         const nextAnnotations = annotations.filter(a => a.pageNumber !== 1);
-        const resetPageOrder: ViewerPage[] = [{ id: pageOrder[0]?.id || createId(), background: "#1e293b", aspectRatio: "16:9" }];
+        const resetPageOrder: ViewerPage[] = [{ id: pageOrder[0]?.id || createId(), background: DEFAULT_BOARD_BACKGROUND, aspectRatio: "16:9" }];
         setAnnotations(nextAnnotations); setPageOrder(resetPageOrder); setPage(1);
         if (documentId) window.localStorage.setItem(pageLayoutKey(documentId), JSON.stringify(resetPageOrder));
         void saveCloud(nextAnnotations, resetPageOrder).catch(err => setStatus(err instanceof Error ? err.message : "Cloud save failed"));
@@ -1652,7 +1641,7 @@ export function ViewerClient() {
   const isErrorStatus = /failed|unavailable|error|not configured/i.test(status);
   const shapeToolActive = SHAPE_TOOLS.includes(tool);
   const penIcon = tool === "calligraphy" ? <PenNib size={22} aria-hidden="true" /> : tool === "highlighter" ? <Highlighter size={22} aria-hidden="true" /> : <PencilSimple size={22} aria-hidden="true" />;
-  const penLabel = tool === "calligraphy" ? "Brush" : tool === "highlighter" ? "Highlight" : "Pen";
+  const penLabel = tool === "calligraphy" ? "Calligraphy" : tool === "highlighter" ? "Highlight" : tool === "pencil" ? "Pencil" : tool === "marker" ? "Marker" : "Pen";
   const strokeColor = selectedAnnotation?.style.color ?? color;
   const strokeWidthValue = selectedAnnotation?.style.strokeWidth ?? width;
   const opacityValue = selectedAnnotation?.style.opacity ?? opacity;
@@ -1701,6 +1690,11 @@ export function ViewerClient() {
 
   return (
     <main className={`viewer ${presenting ? "is-presenting" : ""}`}>
+      <input ref={pdfInputRef} type="file" hidden accept=".pdf,application/pdf" onChange={e => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) chooseLocal(file);
+      }} />
       {/* Hidden file input for images */}
       <input
         ref={imageInputRef}
@@ -1716,18 +1710,23 @@ export function ViewerClient() {
 
       {/* ─── Top app bar ─────────────────────────────────────────────────── */}
       <header className="viewer-bar">
-        <a href="/" className="btn-icon" aria-label="Back to dashboard" title="Back">
+        <a href="/" className="btn-icon" aria-label="Back to product page" title="Back">
           <ArrowLeft size={22} aria-hidden="true" />
         </a>
 
+        <BrandMark className="viewer-brand-mark" />
         <div className="viewer-title">
-          <strong title={documentName}>{documentName}</strong>
+          <div className="viewer-title-heading"><strong title={documentName}>{documentName}</strong><DevelopmentBadge /></div>
+          {isLocalDocument && <span className="viewer-local-label">Local only · Export before leaving</span>}
           {status && (
             <span className={`viewer-status ${isErrorStatus ? "is-error" : ""}`} role="status" aria-live="polite">{status}</span>
           )}
         </div>
 
         <div className="viewer-bar-actions">
+          <button type="button" className="btn-icon" title="Open a PDF locally" aria-label="Open a PDF locally" disabled={isLoading} onClick={() => pdfInputRef.current?.click()}>
+            <FilePdf size={22} aria-hidden="true" />
+          </button>
           <button type="button" className="btn-icon" title="Undo" aria-label="Undo" disabled={!history.length}
             onClick={() => {
               if (history.length) {
@@ -1766,12 +1765,14 @@ export function ViewerClient() {
                     const blob = await pdfExporter.export(source, annotations, pageOrder);
                     const link = document.createElement("a");
                     link.href = URL.createObjectURL(blob);
-                    link.download = `${documentName.replace(/\s+/g, "_")}.pdf`;
+                    link.download = `${documentName.replace(/\.pdf$/i, "").replace(/\s+/g, "_")}.pdf`;
                     link.click();
+                    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
                   } catch (err) {
                     setStatus(err instanceof Error ? err.message : "Export failed");
                   }
                 }} />
+                <MenuItem icon={<Presentation size={20} aria-hidden="true" />} label="Meet the developer" onClick={() => { window.location.href = "/developer"; }} />
                 <MenuItem icon={<Sliders size={20} aria-hidden="true" />} label="Settings" onClick={() => { setMoreOpen(false); setSettingsOpen(true); }} />
                 <MenuItem icon={isFullscreen ? <ArrowsIn size={20} aria-hidden="true" /> : <ArrowsOut size={20} aria-hidden="true" />} label={isFullscreen ? "Exit fullscreen" : "Fullscreen"} onClick={() => { toggleFullscreen(); setMoreOpen(false); }} />
               </div>
@@ -1981,21 +1982,11 @@ export function ViewerClient() {
                       // ── Freehand stroke preview ──
                       if (isDrawing) {
                         return (
-                          <path
-                            d={pointsToSmoothPath(draft)}
-                            stroke={color}
-                            strokeWidth={tool === "highlighter" ? Math.max(width, 14) : width}
-                            fill="none"
-                            opacity={tool === "highlighter" ? Math.min(opacity, 0.45) : opacity}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            style={{
-                              ...(tool === "highlighter" ? { mixBlendMode: "multiply" as const } : {}),
-                              stroke: color,
-                            }}
-                            className="draft-path"
-                            pointerEvents="none"
-                          />
+                          <g pointerEvents="none">
+                            <BrushShape annotation={{ id: "draft", documentId: "", pageNumber: page, type: tool as AnnotationType,
+                              ...bounds(draft), rotation: 0, points: draft,
+                              style: { color, strokeWidth: width, opacity }, createdAt: "", updatedAt: "" }} onPointerDown={() => {}} />
+                          </g>
                         );
                       }
 
@@ -2180,7 +2171,24 @@ export function ViewerClient() {
 
             {/* ─── Style panel: contextual options above the dock ────────── */}
             {showStylePanel && (
-              <div className="style-panel" role="region" aria-label="Tool options">
+              <div id="tool-options" className="style-panel" role="region" aria-label="Tool options">
+                <div className="style-panel-header">
+                  <strong>{drawingTypes.includes(tool as AnnotationType) ? "Pen options" : "Tool options"}</strong>
+                  <button type="button" className="btn-icon style-panel-close" aria-label="Close tool options" onClick={() => setPropertiesOpen(false)}><X size={18} aria-hidden="true" /></button>
+                </div>
+                {drawingTypes.includes(tool as AnnotationType) && (
+                  <PenOptions selected={tool as BrushType} onSelect={nextTool => {
+                    setTool(nextTool);
+                    setSelectedId(undefined);
+                    setOpacity(nextTool === "highlighter" ? 0.45 : 1);
+                    if (nextTool === "calligraphy") setWidth(8);
+                    else if (nextTool === "pencil") setWidth(2);
+                    else if (nextTool === "marker") setWidth(10);
+                    else if (nextTool === "highlighter" && width < 8) setWidth(14);
+                    else if (nextTool === "ink" && width > 8) setWidth(3);
+                  }} />
+                )}
+                <div className="style-panel-body">
                 {hasSelectionPanel && selectedAnnotation && (
                   <div className="style-group">
                     <div className="style-head">
@@ -2297,10 +2305,11 @@ export function ViewerClient() {
                     <span className="style-kicker">Page background</span>
                     <label className="swatch swatch-custom" title="Page background">
                       <span className="sr-only">Page background colour</span>
-                      <input type="color" value={currentPage.background || "#1e293b"} aria-label="Slide background colour" onChange={e => changePageBackground(e.target.value)} />
+                      <input type="color" value={currentPage.background || DEFAULT_BOARD_BACKGROUND} aria-label="Slide background colour" onChange={e => changePageBackground(e.target.value)} />
                     </label>
                   </div>
                 )}
+                </div>
               </div>
             )}
 
@@ -2350,19 +2359,14 @@ export function ViewerClient() {
                     <span className="dock-divider" aria-hidden="true" />
 
                     <div className="dock-anchor">
-                      <DockButton icon={penIcon} label={penLabel} active={drawingTypes.includes(tool as AnnotationType)} expanded={activeDropdown === "pen"}
+                      <DockButton icon={penIcon} label={penLabel} active={drawingTypes.includes(tool as AnnotationType)} expanded={drawingTypes.includes(tool as AnnotationType) && propertiesOpen} controls="tool-options"
                         onClick={() => {
                           if (!drawingTypes.includes(tool as AnnotationType)) { setTool("ink"); setOpacity(1.0); if (width > 8) setWidth(3); }
-                          setActiveDropdown(activeDropdown === "pen" ? null : "pen");
+                          setSelectedId(undefined);
+                          setActiveDropdown(null);
                           setPropertiesOpen(true);
                         }} />
-                      {activeDropdown === "pen" && (
-                        <div className="float-menu dock-menu" role="menu" aria-label="Pen types">
-                          <MenuItem icon={<PencilSimple size={20} aria-hidden="true" />} label="Pen" active={tool === "ink"} onClick={() => { setTool("ink"); setOpacity(1.0); if (width > 8) setWidth(3); setActiveDropdown(null); setPropertiesOpen(true); }} />
-                          <MenuItem icon={<PenNib size={20} aria-hidden="true" />} label="Brush" active={tool === "calligraphy"} onClick={() => { setTool("calligraphy"); setOpacity(1.0); if (width > 8) setWidth(3); setActiveDropdown(null); setPropertiesOpen(true); }} />
-                          <MenuItem icon={<Highlighter size={20} aria-hidden="true" />} label="Highlighter" active={tool === "highlighter"} onClick={() => { setTool("highlighter"); setOpacity(0.45); if (width < 8) setWidth(14); setActiveDropdown(null); setPropertiesOpen(true); }} />
-                        </div>
-                      )}
+
                     </div>
 
                     <div className="dock-anchor">
@@ -2372,12 +2376,7 @@ export function ViewerClient() {
                           setActiveDropdown(activeDropdown === "eraser" ? null : "eraser");
                           setPropertiesOpen(true);
                         }} />
-                      {activeDropdown === "eraser" && (
-                        <div className="float-menu dock-menu" role="menu" aria-label="Eraser types">
-                          <MenuItem icon={<Eraser size={20} aria-hidden="true" />} label="Pixel" active={tool === "partial-eraser"} onClick={() => { setTool("partial-eraser"); setActiveDropdown(null); setPropertiesOpen(true); }} />
-                          <MenuItem icon={<Scissors size={20} aria-hidden="true" />} label="Whole stroke" active={tool === "stroke-eraser"} onClick={() => { setTool("stroke-eraser"); setActiveDropdown(null); setPropertiesOpen(true); }} />
-                        </div>
-                      )}
+
                     </div>
 
                     <div className="dock-anchor">
@@ -2396,6 +2395,16 @@ export function ViewerClient() {
                     <DockButton icon={<CaretDoubleDown size={22} aria-hidden="true" />} label="Hide" title="Hide drawing tools"
                       onClick={() => { setDockCollapsed(true); setActiveDropdown(null); setPropertiesOpen(false); }} />
                   </div>
+                      {activeDropdown === "eraser" && (
+                        <div className="float-menu dock-menu" role="menu" aria-label="Eraser types">
+                          <MenuItem icon={<Eraser size={20} aria-hidden="true" />} label="Pixel" active={tool === "partial-eraser"} onClick={() => { setTool("partial-eraser"); setActiveDropdown(null); setPropertiesOpen(true); }} />
+                          <MenuItem icon={<Scissors size={20} aria-hidden="true" />} label="Whole stroke" active={tool === "stroke-eraser"} onClick={() => { setTool("stroke-eraser"); setActiveDropdown(null); setPropertiesOpen(true); }} />
+                        </div>
+                      )}
+                  <button type="button" className="dock-close" aria-label="Close drawing toolbar" title="Close drawing toolbar"
+                    onClick={() => { setDockCollapsed(true); setActiveDropdown(null); setPropertiesOpen(false); setShapesPanelOpen(false); }}>
+                    <X size={18} aria-hidden="true" />
+                  </button>
                 </div>
               )}
             </div>
@@ -2406,15 +2415,17 @@ export function ViewerClient() {
           <div className="empty-state">
             <span className="icon-badge icon-badge-lg" aria-hidden="true"><Presentation size={26} /></span>
             <h1>Open a lesson or start a presentation</h1>
-            <p>Draw, annotate, and present PDFs and slides. Your work saves to your account when you are signed in.</p>
+            <p>Open a PDF without uploading it. Your local session is temporary; export your work before leaving.</p>
             <div className="viewer-empty-actions">
-              <button type="button" className="btn btn-primary" onClick={() => initBlankDocument("New 16:9 Presentation")}>
-                <Plus size={18} aria-hidden="true" /> Start 16:9 presentation
+              <button type="button" className="btn btn-primary" disabled={isLoading} onClick={() => initBlankDocument("New 16:9 Presentation")}>
+                <Plus size={18} aria-hidden="true" /> Start local presentation
               </button>
-              <label className="btn btn-secondary">
-                <FilePdf size={18} aria-hidden="true" /> Choose a PDF
-                <input type="file" hidden accept=".pdf,application/pdf" onChange={e => e.target.files?.[0] && open(e.target.files[0]).catch(err => setStatus(err.message))} />
-              </label>
+              <button type="button" className="btn btn-secondary" disabled={isLoading} onClick={() => pdfInputRef.current?.click()}>
+                <FilePdf size={18} aria-hidden="true" /> Open PDF locally
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={isLoading} onClick={() => void initCloudBlankDocument()}>
+                Create cloud presentation
+              </button>
             </div>
           </div>
         </section>
@@ -2600,7 +2611,7 @@ export function ViewerClient() {
                       ))}
                       <label className="swatch swatch-custom" title="Custom colour">
                         <span className="sr-only">Custom background colour</span>
-                        <input type="color" value={currentPage?.background || "#1e293b"} aria-label="Custom slide background colour" onChange={e => changePageBackground(e.target.value)} />
+                        <input type="color" value={currentPage?.background || DEFAULT_BOARD_BACKGROUND} aria-label="Custom slide background colour" onChange={e => changePageBackground(e.target.value)} />
                       </label>
                     </div>
                   </section>
@@ -2716,8 +2727,9 @@ export function ViewerClient() {
                         const blob = await pdfExporter.export(source, annotations, pageOrder);
                         const link = document.createElement("a");
                         link.href = URL.createObjectURL(blob);
-                        link.download = `${documentName.replace(/\s+/g, "_")}.pdf`;
+                        link.download = `${documentName.replace(/\.pdf$/i, "").replace(/\s+/g, "_")}.pdf`;
                         link.click();
+                        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
                         setSettingsOpen(false);
                       }}>
                         <Export size={18} aria-hidden="true" /> Export as PDF

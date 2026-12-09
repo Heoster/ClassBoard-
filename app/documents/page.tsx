@@ -1,3 +1,4 @@
+import { BrandMark, DevelopmentBadge } from "../../components/app/brand";
 import Link from "next/link";
 import { FilePdf, Plus } from "@phosphor-icons/react/ssr";
 import { getSupabaseServerClient } from "../../lib/supabase/server";
@@ -12,7 +13,7 @@ export default async function DocumentsPage() {
   return (
     <>
       <header className="app-bar">
-        <h1>Library</h1>
+        <div className="app-bar-brand"><BrandMark /><h1>Library</h1><DevelopmentBadge /></div>
         <Link className="btn btn-primary" href="/upload" style={{ minHeight: "44px", padding: "0 0.875rem" }}>
           <Plus size={18} aria-hidden="true" /> Add
         </Link>

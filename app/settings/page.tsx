@@ -1,3 +1,4 @@
+import { BrandMark, DevelopmentBadge } from "../../components/app/brand";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CaretRight, CheckCircle, Files } from "@phosphor-icons/react/ssr";
@@ -17,7 +18,7 @@ export default async function SettingsPage() {
   return (
     <>
       <header className="app-bar">
-        <h1>Account</h1>
+        <div className="app-bar-brand"><BrandMark /><h1>Account</h1><DevelopmentBadge /></div>
       </header>
 
       <main className="app-main">
@@ -54,6 +55,11 @@ export default async function SettingsPage() {
               <CaretRight size={18} className="muted" aria-hidden="true" />
             </Link>
           </div>
+        </section>
+
+        <section className="list-section" aria-labelledby="developer-heading" style={{ marginTop: "1.5rem" }}>
+          <h2 id="developer-heading">About</h2>
+          <div className="list"><Link className="list-item" href="/developer"><span className="list-item-body"><span className="list-item-title">Meet the developer</span><span className="list-item-meta">Heoster and CODEEX Studio</span></span><CaretRight size={18} className="muted" aria-hidden="true" /></Link></div>
         </section>
 
         <section className="list-section" aria-labelledby="session-heading" style={{ marginTop: "1.5rem" }}>

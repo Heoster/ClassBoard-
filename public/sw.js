@@ -11,7 +11,7 @@
  * opens instantly from the local cache with zero network round-trips.
  */
 
-const CACHE_VERSION = "maples-v2";
+const CACHE_VERSION = "maples-v7";
 const SHELL_CACHE   = `${CACHE_VERSION}-shell`;
 const DATA_CACHE    = `${CACHE_VERSION}-data`;
 const CDN_CACHE     = `${CACHE_VERSION}-cdn`;
@@ -24,10 +24,11 @@ const PRECACHE_URLS = [
   "/sign-in",
   "/offline.html",
   "/manifest.json",
-  "/favicon.svg",
-  "/icon-192.svg",
-  "/icon-512.svg",
-  "/icon-maskable-512.svg",
+  "/favicon.png",
+  "/images/codeex-logo.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
 ];
 
 /** Origins that should use network-first (live data) */
@@ -178,8 +179,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title ?? "Maples Academy", {
       body: data.body ?? "",
-      icon: "/icon-192.svg",
-      badge: "/favicon.svg",
+      icon: "/icon-192.png",
+      badge: "/favicon.png",
       tag: data.tag ?? "maples-notification",
       data: { url: data.url ?? "/dashboard" },
     })

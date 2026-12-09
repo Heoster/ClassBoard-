@@ -1,36 +1,38 @@
 /* ==========================================================================
    CODEEX Studio, Android app design system
    One accent, one radius scale (10 / 14 / 20 px), one font family (Geist).
-   App screens follow the system light or dark theme. The viewer (viewer.css)
-   always uses its own dark stage.
+   A single dark neutral palette keeps the app, board and product pages consistent.
    ========================================================================== */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --bg: #f3f5f9;
-  --surface: #ffffff;
-  --surface-2: #eaeef5;
-  --border: #dde3ec;
-  --border-strong: #c2cbd9;
-  --text: #0d1526;
-  --text-2: #374357;
-  --muted: #5a6478;
+  --bg: #111214;
+  --surface: #1c1d20;
+  --surface-2: #292a2e;
+  --border: #393a3e;
+  --border-strong: #53545a;
+  --text: #f8f5f0;
+  --text-2: #d8d4ce;
+  --muted: #aaa7a2;
 
-  --accent: #2355d6;
-  --accent-strong: #1b45b5;
-  --accent-on: #ffffff;
-  --accent-soft: #e4ebfb;
-  --accent-text: #1f4cc2;
+  --accent: #60a5fa;
+  --accent-strong: #93c5fd;
+  --accent-on: #0b1c31;
+  --accent-soft: #1c3046;
+  --accent-text: #60a5fa;
 
-  --danger: #b42318;
-  --danger-on: #ffffff;
-  --danger-soft: #fdecea;
-  --success: #067647;
-  --success-soft: #e6f5ec;
+  --danger: #fb7185;
+  --danger-on: #390e1a;
+  --danger-soft: #3b1d2b;
+  --success: #10b981;
+  --success-soft: #103b36;
+  --status-emerald: #10b981;
+  --status-blue: #60a5fa;
+  --status-coral: #fb7185;
 
   --shadow-1: 0 1px 2px rgba(13, 21, 38, 0.06);
   --shadow-2: 0 12px 32px rgba(13, 21, 38, 0.12), 0 2px 6px rgba(13, 21, 38, 0.06);
@@ -47,34 +49,6 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a1120;
-    --surface: #111a2c;
-    --surface-2: #18223a;
-    --border: #26324a;
-    --border-strong: #38465f;
-    --text: #e7edf6;
-    --text-2: #c3cddd;
-    --muted: #9aa6bb;
-
-    --accent: #7c9eff;
-    --accent-strong: #9bb5ff;
-    --accent-on: #0a1120;
-    --accent-soft: rgba(124, 158, 255, 0.16);
-    --accent-text: #a9c0ff;
-
-    --danger: #ff8a80;
-    --danger-on: #1b0a08;
-    --danger-soft: rgba(255, 138, 128, 0.14);
-    --success: #6ce2a5;
-    --success-soft: rgba(108, 226, 165, 0.14);
-
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-2: 0 14px 36px rgba(0, 0, 0, 0.5);
-  }
 }
 
 /* ---------- Reset and base ---------- */
@@ -318,7 +292,7 @@ button:disabled {
 /* ---------- Surfaces, lists, notices ---------- */
 
 .card {
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-1);
@@ -536,7 +510,7 @@ a.list-item:hover {
   gap: 0.75rem;
   min-height: 128px;
   padding: 1rem;
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-1);
@@ -983,3 +957,13 @@ a.list-item:hover {
 .btn-icon.is-danger {
   color: var(--danger);
 }
+
+/* Brand identity shared by public and app screens. */
+.codeex-mark { display: block; width: 33px; height: 33px; object-fit: contain; flex: none; }
+.development-badge { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #39618c; border-radius: 999px; background: #1b2b3e; color: #c8e2ff; padding: 4px 9px; font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; letter-spacing: .01em; }
+.development-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--status-blue); }
+.app-bar-brand, .app-page-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.app-bar-brand h1 { white-space: nowrap; }
+.app-page-brand { margin-bottom: 6px; flex-wrap: wrap; }
+.app-page-brand strong { font-size: 16px; }
+@media (max-width: 560px) { .development-badge { font-size: 9px; padding: 4px 6px; gap: 4px; } .codeex-mark { width: 28px; height: 28px; } .app-bar-brand { gap: 6px; } }
