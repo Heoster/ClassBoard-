@@ -46,7 +46,7 @@ jobs:
             python3 - <<'PYCODE'
           import os
           from pathlib import Path
-          text = (Path(os.environ['RUNNER_TEMP']) / 'offline-debug-build.log').read_text(errors='replace')[-7000:]
+          text = (Path(os.environ['RUNNER_TEMP']) / 'offline-debug-build.log').read_text(errors='replace')[-2500:]
           text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
           print(f'::error title=Offline debug build failed::{text}')
           PYCODE
