@@ -8,7 +8,11 @@ const server = await createServer({ configFile:'vite.config.ts', server:{host:'1
 await server.listen(); const port = server.httpServer.address().port;
 let browser;
 try {
-  browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote','--single-process']});
+  const args = ['--no-sandbox', '--disable-dev-shm-usage'];
+  // Some serverless Chromium builds need single-process mode, but normal
+  // desktop/CI Chromium must use its standard multi-process configuration.
+  if (process.env.BROWSER_SINGLE_PROCESS === '1') args.push('--no-zygote', '--single-process');
+  browser = await chromium.launch({ executablePath, headless: true, args });
   const page = await browser.newPage({viewport:{width:1280,height:720},acceptDownloads:true}); const errors=[], external=[];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => {if(m.type()==='error') errors.push(m.text());});
   await page.route('**/*', route => {const url=route.request().url(); if(!url.startsWith(`http://127.0.0.1:${port}/`) && !url.startsWith('blob:') && !url.startsWith('data:')) {external.push(url); return route.abort();} return route.continue();});
