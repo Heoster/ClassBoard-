@@ -45,3 +45,14 @@ The app has no remote Capacitor server configured. The standard Capacitor templa
 ## Source and notices
 
 This folder contains copies of the current viewer, annotation shapes, PDF importer/exporter, styling and logo. It is intentionally independent; edits here do not update the web app. See `LICENSE` and `THIRD_PARTY_NOTICES.md` for the copied project, and the installed dependencies' licenses for third-party components.
+
+## GitHub draft release workflow
+
+After merging the workflow into the default branch, configure an `offline-android-release` environment in GitHub repository settings. Enable required reviewers or other protections for it. Add the following **environment secrets** there (never put them in the repository, workflow file, logs, or chat):
+
+- `ANDROID_OFFLINE_KEYSTORE_BASE64`: the base64 encoding of the binary signing keystore, without added log output.
+- `ANDROID_OFFLINE_KEYSTORE_PASSWORD`, `ANDROID_OFFLINE_KEY_ALIAS`, and `ANDROID_OFFLINE_KEY_PASSWORD`.
+
+Restrict who can modify the default branch and run/approve this workflow: it runs the checked-in build with the signing secrets. Use the same securely backed-up key for future updates. Set a new Android `versionName` and increase `versionCode` in `android/app/build.gradle` for each release. Once the code and tests are reviewed and merged, use Actions → **Prepare offline Android draft release** on the default branch. Supply a new tag matching the version name exactly, such as `offline-v1.0`, and choose whether it is a pre-release.
+
+The workflow tests and audits dependencies, builds the signed APK and AAB, verifies their signatures, and creates a **draft**, not a public release. It will not overwrite an existing tag. Inspect the draft, signing certificate and checksums; test install, update, sharing, export and airplane mode on supported devices before publishing. If draft creation fails after the tag is created, review the tag and draft manually before cleaning up or retrying; the workflow intentionally will not reuse an existing tag. This automation has not yet been exercised with a signing key.
