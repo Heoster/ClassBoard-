@@ -23,3 +23,40 @@ jobs:
       - run: corepack pnpm test
       - run: corepack pnpm audit --audit-level high
       - run: corepack pnpm build
+
+  offline-board:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android-offline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - run: npm install --global corepack@0.34.6
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm test
+      - name: Test PDF export in Chromium
+        run: |
+          BROWSER_EXECUTABLE_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
+          test -n "$BROWSER_EXECUTABLE_PATH" || { echo 'Chromium is required for PDF export tests'; exit 1; }
+          export BROWSER_EXECUTABLE_PATH
+          set +e
+          corepack pnpm test:browser 2>&1 | tee /tmp/offline-browser-test.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYCODE'
+          from pathlib import Path
+          text = Path('/tmp/offline-browser-test.log').read_text(errors='replace')[-6000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::error title=Offline browser test failed::{text}')
+          PYCODE
+            exit "$result"
+          fi
+      - run: corepack pnpm audit --audit-level high
+      - run: corepack pnpm build
+      - run: corepack pnpm exec cap sync android
