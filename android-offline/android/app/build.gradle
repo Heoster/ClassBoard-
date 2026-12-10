@@ -66,7 +66,7 @@ apply from: 'capacitor.build.gradle'
 
 // Do not produce an unsigned artifact that could be mistaken for a release.
 gradle.taskGraph.whenReady { graph ->
-    if (graph.allTasks.any { it.project == project && it.name.matches(/(?i).*(assemble|bundle|package).*release.*/) && !hasReleaseSigning) {
+    if (!hasReleaseSigning && graph.allTasks.any { it.project == project && it.name.matches(/(?i).*(assemble|bundle|package).*release.*/) }) {
         throw new GradleException('Offline release signing is not configured. See README.md.')
     }
 }

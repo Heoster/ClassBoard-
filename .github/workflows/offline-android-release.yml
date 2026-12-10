@@ -1,0 +1,145 @@
+name: Prepare offline Android draft release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New tag: offline-v followed by the Android versionName (example: offline-v1.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the draft as a pre-release'
+        required: true
+        default: true
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: offline-android-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Configure protection/required reviewers for this environment in GitHub.
+    environment: offline-android-release
+    defaults:
+      run:
+        working-directory: android-offline
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+    steps:
+      - name: Check trusted branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo 'Run this workflow on the default branch after merging the release code.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release tag and app version
+        id: validate
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^[[:space:]]*versionName "\([0-9][0-9.]*\)"[[:space:]]*$/\1/p' android/app/build.gradle)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || [[ "$RELEASE_TAG" != "offline-v$version" ]]; then
+            echo 'Tag must be offline-v followed exactly by the numeric Android versionName.' >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: |
+          test -n "${ANDROID_HOME:-}" || { echo 'Android SDK is missing from the hosted runner' >&2; exit 1; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - run: npm install --global corepack@0.34.6 && corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm test
+      - name: Test PDF export in Chromium
+        run: |
+          BROWSER_EXECUTABLE_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
+          export BROWSER_EXECUTABLE_PATH
+          corepack pnpm test:browser
+      - run: corepack pnpm audit --audit-level high
+      - name: Configure CI Maven mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp scripts/ci-maven-mirror.gradle "$HOME/.gradle/init.d/offline-maven-mirror.gradle"
+      - name: Verify Gradle wrapper
+        run: echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+      - name: Build and verify signed release
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_OFFLINE_KEYSTORE_BASE64 }}
+          ANDROID_OFFLINE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_OFFLINE_KEYSTORE_PASSWORD }}
+          ANDROID_OFFLINE_KEY_ALIAS: ${{ secrets.ANDROID_OFFLINE_KEY_ALIAS }}
+          ANDROID_OFFLINE_KEY_PASSWORD: ${{ secrets.ANDROID_OFFLINE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in KEYSTORE_BASE64 ANDROID_OFFLINE_KEYSTORE_PASSWORD ANDROID_OFFLINE_KEY_ALIAS ANDROID_OFFLINE_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then echo "Missing required signing secret: $name" >&2; exit 1; fi
+          done
+          export ANDROID_OFFLINE_KEYSTORE_PATH="$RUNNER_TEMP/offline-signing.keystore"
+          trap 'rm -f "$ANDROID_OFFLINE_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_OFFLINE_KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          corepack pnpm android:release
+          aab=android/app/build/outputs/bundle/release/app-release.aab
+          jarsigner -verify "$aab" > "$RUNNER_TEMP/offline-aab-verification.txt"
+          grep -q '^jar verified\.' "$RUNNER_TEMP/offline-aab-verification.txt" || { echo 'AAB signature verification failed' >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/offline-release"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/offline-release/codeex-offline.apk"
+          cp "$aab" "$RUNNER_TEMP/offline-release/codeex-offline.aab"
+          (cd "$RUNNER_TEMP/offline-release" && sha256sum codeex-offline.apk codeex-offline.aab > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-android-signed
+          path: |
+            ${{ runner.temp }}/offline-release/codeex-offline.apk
+            ${{ runner.temp }}/offline-release/codeex-offline.aab
+            ${{ runner.temp }}/offline-release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-android-signed
+          path: release
+      - name: Verify artifact checksums
+        working-directory: release
+        run: sha256sum -c SHA256SUMS.txt
+      - name: Create a new tag and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # Creating the ref is atomic: an existing tag causes failure rather
+          # than uploading artifacts against a different or previously used tag.
+          gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA" > /dev/null
+          flags=()
+          if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" \
+            release/codeex-offline.apk release/codeex-offline.aab release/SHA256SUMS.txt \
+            --verify-tag --draft "${flags[@]}" \
+            --title "CODEEX Studio Offline ${RELEASE_TAG#offline-}" \
+            --notes 'Draft for review. Verify signatures, install/upgrade, PDF export, sharing, and airplane-mode behavior on supported devices before publishing. The AAB is intended for store submission; the APK is for direct installation.'

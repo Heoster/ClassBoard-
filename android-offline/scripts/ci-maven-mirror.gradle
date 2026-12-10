@@ -1,0 +1,14 @@
+// GitHub-hosted runners sometimes receive Maven Central HTTP 429 responses.
+// Put Google's public Maven Central mirror before project repositories for CI
+// only; the original Google Maven and Maven Central repositories remain as
+// fallbacks. Local builds do not install this init script.
+gradle.beforeProject { project ->
+    project.buildscript.repositories.maven {
+        name = 'CiMavenCentralMirror'
+        url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+    }
+    project.repositories.maven {
+        name = 'CiMavenCentralMirror'
+        url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+    }
+}

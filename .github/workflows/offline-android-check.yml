@@ -1,0 +1,81 @@
+name: Offline Android build
+on:
+  push:
+    paths:
+      - 'android-offline/**'
+      - '.github/workflows/offline-android-check.yml'
+      - '.github/workflows/offline-android-release.yml'
+  pull_request:
+    paths:
+      - 'android-offline/**'
+      - '.github/workflows/offline-android-check.yml'
+      - '.github/workflows/offline-android-release.yml'
+permissions:
+  contents: read
+jobs:
+  debug-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android-offline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: |
+          test -n "${ANDROID_HOME:-}" || { echo 'Android SDK is missing from the hosted runner' >&2; exit 1; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - run: npm install --global corepack@0.34.6 && corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Configure CI Maven mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp scripts/ci-maven-mirror.gradle "$HOME/.gradle/init.d/offline-maven-mirror.gradle"
+      - name: Verify Gradle wrapper
+        run: echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+      - name: Build debug APK
+        run: |
+          set +e
+          corepack pnpm android:debug 2>&1 | tee "$RUNNER_TEMP/offline-debug-build.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYCODE'
+          import os
+          from pathlib import Path
+          text = (Path(os.environ['RUNNER_TEMP']) / 'offline-debug-build.log').read_text(errors='replace')[-2500:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::error title=Offline debug build failed::{text}')
+          PYCODE
+            exit "$result"
+          fi
+      - name: Verify release signing is required
+        working-directory: android-offline/android
+        run: |
+          if ./gradlew --no-daemon :app:assembleRelease > "$RUNNER_TEMP/offline-release-guard.log" 2>&1; then
+            echo 'Unsigned release unexpectedly succeeded' >&2
+            exit 1
+          fi
+          grep -q 'Offline release signing is not configured' "$RUNNER_TEMP/offline-release-guard.log"
+      - name: Build and verify with a disposable CI signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          export ANDROID_OFFLINE_KEYSTORE_PATH="$RUNNER_TEMP/offline-ci-test.keystore"
+          export ANDROID_OFFLINE_KEYSTORE_PASSWORD='temporary-ci-test-password'
+          export ANDROID_OFFLINE_KEY_ALIAS='offline-ci-test'
+          export ANDROID_OFFLINE_KEY_PASSWORD='temporary-ci-test-password'
+          trap 'rm -f "$ANDROID_OFFLINE_KEYSTORE_PATH"' EXIT
+          keytool -genkeypair -alias "$ANDROID_OFFLINE_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 \
+            -dname 'CN=Disposable CI Test Key' -keystore "$ANDROID_OFFLINE_KEYSTORE_PATH" \
+            -storepass "$ANDROID_OFFLINE_KEYSTORE_PASSWORD" -keypass "$ANDROID_OFFLINE_KEY_PASSWORD" -noprompt
+          corepack pnpm android:release
+          jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/offline-aab-test.log"
+          grep -q '^jar verified\.' "$RUNNER_TEMP/offline-aab-test.log"
