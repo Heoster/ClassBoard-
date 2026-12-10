@@ -37,7 +37,21 @@ jobs:
       - name: Verify Gradle wrapper
         run: echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
       - name: Build debug APK
-        run: corepack pnpm android:debug
+        run: |
+          set +e
+          corepack pnpm android:debug 2>&1 | tee "$RUNNER_TEMP/offline-debug-build.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYCODE'
+          import os
+          from pathlib import Path
+          text = (Path(os.environ['RUNNER_TEMP']) / 'offline-debug-build.log').read_text(errors='replace')[-7000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::error title=Offline debug build failed::{text}')
+          PYCODE
+            exit "$result"
+          fi
       - name: Verify release signing is required
         working-directory: android-offline/android
         run: |
