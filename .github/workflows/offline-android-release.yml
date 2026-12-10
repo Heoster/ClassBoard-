@@ -71,6 +71,10 @@ jobs:
           export BROWSER_EXECUTABLE_PATH
           corepack pnpm test:browser
       - run: corepack pnpm audit --audit-level high
+      - name: Configure CI Maven mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp scripts/ci-maven-mirror.gradle "$HOME/.gradle/init.d/offline-maven-mirror.gradle"
       - name: Verify Gradle wrapper
         run: echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
       - name: Build and verify signed release
