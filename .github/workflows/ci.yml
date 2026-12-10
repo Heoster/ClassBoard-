@@ -44,7 +44,19 @@ jobs:
           BROWSER_EXECUTABLE_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
           test -n "$BROWSER_EXECUTABLE_PATH" || { echo 'Chromium is required for PDF export tests'; exit 1; }
           export BROWSER_EXECUTABLE_PATH
-          corepack pnpm test:browser
+          set +e
+          corepack pnpm test:browser 2>&1 | tee /tmp/offline-browser-test.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYCODE'
+          from pathlib import Path
+          text = Path('/tmp/offline-browser-test.log').read_text(errors='replace')[-6000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::error title=Offline browser test failed::{text}')
+          PYCODE
+            exit "$result"
+          fi
       - run: corepack pnpm audit --audit-level high
       - run: corepack pnpm build
       - run: corepack pnpm exec cap sync android
