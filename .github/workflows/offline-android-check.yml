@@ -64,3 +64,18 @@ jobs:
             exit 1
           fi
           grep -q 'Offline release signing is not configured' "$RUNNER_TEMP/offline-release-guard.log"
+      - name: Build and verify with a disposable CI signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          export ANDROID_OFFLINE_KEYSTORE_PATH="$RUNNER_TEMP/offline-ci-test.keystore"
+          export ANDROID_OFFLINE_KEYSTORE_PASSWORD='temporary-ci-test-password'
+          export ANDROID_OFFLINE_KEY_ALIAS='offline-ci-test'
+          export ANDROID_OFFLINE_KEY_PASSWORD='temporary-ci-test-password'
+          trap 'rm -f "$ANDROID_OFFLINE_KEYSTORE_PATH"' EXIT
+          keytool -genkeypair -alias "$ANDROID_OFFLINE_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 \
+            -dname 'CN=Disposable CI Test Key' -keystore "$ANDROID_OFFLINE_KEYSTORE_PATH" \
+            -storepass "$ANDROID_OFFLINE_KEYSTORE_PASSWORD" -keypass "$ANDROID_OFFLINE_KEY_PASSWORD" -noprompt
+          corepack pnpm android:release
+          jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/offline-aab-test.log"
+          grep -q '^jar verified\.' "$RUNNER_TEMP/offline-aab-test.log"
