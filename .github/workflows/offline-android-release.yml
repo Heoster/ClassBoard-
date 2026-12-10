@@ -58,8 +58,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Install Android SDK packages
+        run: |
+          test -n "${ANDROID_HOME:-}" || { echo 'Android SDK is missing from the hosted runner' >&2; exit 1; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
       - run: npm install --global corepack@0.34.6 && corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm test
